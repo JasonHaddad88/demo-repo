@@ -15,6 +15,7 @@ import shutil
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Callable, Union
 
 BASE_EXTENSIONS = {
     ".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".gif", ".bmp", ".dib",
@@ -110,6 +111,23 @@ class Move:
         return self.source.name != self.destination.name
 
 
+@dataclass(frozen=True)
+class Conversion:
+    """One photo converted to another format in place, remembered so it can be undone.
+
+    [stash] is a private copy of the original, kept until the app closes; it is
+    None when the conversion was only a rename (JFIF to JPG: the same pixels).
+    """
+
+    original: Path
+    result: Path
+    stash: Path | None
+    index: int
+
+
+Change = Union[Move, Conversion]
+
+
 class Gallery:
     """A folder of photos and where you are in it."""
 
@@ -117,7 +135,7 @@ class Gallery:
         self.folder: Path | None = None
         self.images: list[Path] = []
         self.index = 0
-        self.history: list[Move] = []
+        self.history: list[Change] = []
         # None for name order; otherwise the seed of the shuffle in force.
         # It carries over to the next folder opened.
         self.shuffle_seed: int | None = None
@@ -235,11 +253,107 @@ class Gallery:
             self.index = max(len(self.images) - 1, 0)
         return record
 
-    def undo(self) -> Move | None:
-        """Put the last moved photo back where it was, and show it again."""
+    # -- converting -----------------------------------------------------------
+
+    def convert_current(
+        self,
+        suffix: str,
+        encode: Callable[[Path, Path], None] | None,
+        stash_dir: Path,
+    ) -> Conversion:
+        """Replaces the photo on screen with the same photo in another format.
+
+        [encode] writes the source file's picture to the destination path, or is
+        None when the formats are the same and a rename is all it takes. The new
+        file is written and must be complete before the original goes, and the
+        original is kept in [stash_dir] so the change can be undone.
+        """
+        current = self.current
+        if current is None:
+            raise MoveError("There's no photo to convert")
+        if current.suffix.lower() == suffix.lower():
+            raise MoveError(f"{current.name} is already a {suffix} file")
+        result = unique_destination(current.parent, current.stem + suffix)
+        if encode is None:
+            try:
+                current.rename(result)
+            except PermissionError as exc:
+                raise MoveError(f"Couldn't rename {current.name}: it's open in another program, or the folder is read-only") from exc
+            except OSError as exc:
+                raise MoveError(f"Couldn't rename {current.name}: {exc.strerror or exc}") from exc
+            stash = None
+        else:
+            try:
+                encode(current, result)
+            except MoveError:
+                result.unlink(missing_ok=True)
+                raise
+            except Exception as exc:  # noqa: BLE001 - any failure leaves the original as it was
+                result.unlink(missing_ok=True)
+                raise MoveError(f"Couldn't convert {current.name}: {exc}") from exc
+            # Only now that the new file is whole does the original go, into the stash.
+            stash = None
+            try:
+                stash_dir.mkdir(parents=True, exist_ok=True)
+                stash = unique_destination(stash_dir, current.name)
+                shutil.copy2(current, stash)
+                current.unlink()
+            except OSError as exc:
+                result.unlink(missing_ok=True)
+                if stash is not None:
+                    stash.unlink(missing_ok=True)
+                if current.exists() and isinstance(exc, PermissionError):
+                    raise MoveError(
+                        f"Couldn't replace {current.name}: it's open in another program, or the folder is read-only"
+                    ) from exc
+                raise MoveError(f"Couldn't replace {current.name}: {exc.strerror or exc}") from exc
+
+        record = Conversion(current, result, stash, self.index)
+        self.history.append(record)
+        del self.images[self.index]
+        self._insert(result)
+        return record
+
+    def _insert(self, path: Path) -> None:
+        """Adds [path] where it belongs in the order now, and shows it."""
+        key = self._key(path)
+        position = next((i for i, image in enumerate(self.images) if self._key(image) > key), len(self.images))
+        self.images.insert(position, path)
+        self.index = position
+
+    def _undo_conversion(self, last: Conversion) -> Conversion:
+        if not last.result.exists():
+            self.history.pop()
+            raise MoveError(f"Can't undo: {last.result.name} is no longer in {last.result.parent.name}")
+        if last.stash is not None and not last.stash.exists():
+            self.history.pop()
+            raise MoveError(f"Can't undo: the saved copy of {last.original.name} is gone")
+        back = last.original if not last.original.exists() else unique_destination(last.original.parent, last.original.name)
+        try:
+            if last.stash is None:
+                last.result.rename(back)
+            else:
+                shutil.copy2(last.stash, back)
+                last.result.unlink()
+                last.stash.unlink()
+        except OSError as exc:
+            raise MoveError(f"Couldn't undo: {exc.strerror or exc}") from exc
+        self.history.pop()
+        if last.result in self.images:
+            self.images.remove(last.result)
+        if self.folder is not None and same_folder(back.parent, self.folder):
+            self._insert(back)
+        return Conversion(last.result, back, None, last.index)
+
+    # -- undo -----------------------------------------------------------------
+
+    def undo(self) -> Change | None:
+        """Undoes the last move or conversion, and shows the photo again."""
         if not self.history:
             return None
         last = self.history[-1]
+        if isinstance(last, Conversion):
+            return self._undo_conversion(last)
         if not last.destination.exists():
             self.history.pop()
             raise MoveError(f"Can't undo: {last.destination.name} is no longer in {last.destination.parent.name}")
@@ -254,10 +368,7 @@ class Gallery:
 
         if self.folder is not None and same_folder(back.parent, self.folder):
             # Where it belongs in the order now, which may not be the order it left.
-            key = self._key(back)
-            position = next((i for i, image in enumerate(self.images) if self._key(image) > key), len(self.images))
-            self.images.insert(position, back)
-            self.index = position
+            self._insert(back)
         return Move(last.destination, back, last.index)
 
 

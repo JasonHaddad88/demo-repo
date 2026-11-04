@@ -47,4 +47,28 @@ class FilePlaces : Places {
         if (!file(photo.id).renameTo(destination)) throw MoveException("Couldn't move ${photo.name}")
         return photo(destination)
     }
+
+    override fun open(photo: Photo): java.io.InputStream = file(photo.id).inputStream()
+
+    override fun create(folder: Folder, name: String, write: (java.io.OutputStream) -> Unit): Photo {
+        val made = File(file(folder.id), name)
+        try {
+            made.outputStream().use(write)
+        } catch (e: Throwable) {
+            made.delete()
+            throw e
+        }
+        return photo(made)
+    }
+
+    override fun delete(photo: Photo) {
+        if (!file(photo.id).delete()) throw MoveException("Couldn't remove ${photo.name}")
+    }
+
+    override fun rename(photo: Photo, name: String): Photo {
+        val source = file(photo.id)
+        val renamed = File(source.parentFile, name)
+        if (!source.renameTo(renamed)) throw MoveException("Couldn't rename ${photo.name}")
+        return photo(renamed)
+    }
 }

@@ -149,6 +149,43 @@ class SafStorage(context: Context) : Places {
         return Photo(created.toString(), actual, copied, System.currentTimeMillis())
     }
 
+    override fun open(photo: Photo): java.io.InputStream = guarded(Folder(photo.id, photo.name)) {
+        resolver.openInputStream(Uri.parse(photo.id)) ?: throw MoveException("Couldn't read ${photo.name}")
+    }
+
+    override fun create(folder: Folder, name: String, write: (java.io.OutputStream) -> Unit): Photo = guarded(folder) {
+        // "application/octet-stream" keeps the name exactly as given.
+        val created = DocumentsContract.createDocument(resolver, root(folder), "application/octet-stream", name)
+            ?: throw MoveException("Couldn't create $name in ${folder.name}")
+        var finished = false
+        try {
+            val output = resolver.openOutputStream(created, "w") ?: throw MoveException("Couldn't write to ${folder.name}")
+            output.use(write)
+            finished = true
+        } finally {
+            if (!finished) runCatching { DocumentsContract.deleteDocument(resolver, created) }
+        }
+        val actual = runCatching {
+            query(created, arrayOf(Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE)) {
+                if (it.moveToFirst()) it.getString(0) to it.getLong(1) else null
+            }
+        }.getOrNull()
+        Photo(created.toString(), actual?.first ?: name, actual?.second ?: -1L, System.currentTimeMillis())
+    }
+
+    override fun delete(photo: Photo) = guarded(Folder(photo.id, photo.name)) {
+        if (!DocumentsContract.deleteDocument(resolver, Uri.parse(photo.id))) {
+            throw MoveException("Couldn't remove ${photo.name}")
+        }
+    }
+
+    override fun rename(photo: Photo, name: String): Photo = guarded(Folder(photo.id, photo.name)) {
+        val source = Uri.parse(photo.id)
+        // The provider may answer with a new URI (the document id can follow the name), or none.
+        val renamed = DocumentsContract.renameDocument(resolver, source, name) ?: source
+        photo.copy(id = renamed.toString(), name = name)
+    }
+
     // -- plumbing --------------------------------------------------------
 
     private fun root(tree: Uri): Uri =

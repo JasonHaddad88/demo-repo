@@ -36,4 +36,18 @@ interface Storage {
      * the caller has checked is free. Returns the photo at its new home.
      */
     fun move(photo: Photo, from: Folder, to: Folder, name: String): Photo
+
+    /** The photo's bytes. */
+    fun open(photo: Photo): java.io.InputStream
+
+    /**
+     * Makes a new file [name] (checked free by the caller) in [folder] from
+     * what [write] writes. A file that fails half-way is removed again.
+     */
+    fun create(folder: Folder, name: String, write: (java.io.OutputStream) -> Unit): Photo
+
+    fun delete(photo: Photo)
+
+    /** Renames [photo] in its folder to [name], a name the caller has checked is free. */
+    fun rename(photo: Photo, name: String): Photo
 }

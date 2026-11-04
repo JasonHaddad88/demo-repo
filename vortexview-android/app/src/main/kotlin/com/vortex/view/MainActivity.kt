@@ -16,6 +16,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +76,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.vortex.view.core.Folder
+import com.vortex.view.core.Formats
+import com.vortex.view.core.Names
 import com.vortex.view.media.Decoded
 import com.vortex.view.ui.ButtonKind
 import com.vortex.view.ui.Icons
@@ -149,6 +156,18 @@ fun VortexViewApp(vm: MainViewModel) {
     }
     var picking by remember { mutableStateOf(false) }
     if (picking) ThemePicker(vm.palette, onPick = vm::setTheme, onDismiss = { picking = false })
+    var converting by remember { mutableStateOf(false) }
+    val converted = state.current
+    if (converting && converted != null) {
+        ConvertPicker(
+            name = converted.name,
+            onPick = { extension ->
+                converting = false
+                vm.convert(extension)
+            },
+            onDismiss = { converting = false },
+        )
+    }
 
     var chrome by remember { mutableStateOf(true) }
     var shown by remember { mutableStateOf<Decoded?>(null) }
@@ -209,6 +228,7 @@ fun VortexViewApp(vm: MainViewModel) {
                     onOpen = { openFolder.launch(vm.pickerStart()) },
                     onReload = vm::reload,
                     onTheme = { picking = true },
+                    onConvert = { converting = true },
                 )
             }
         }
@@ -373,6 +393,7 @@ private fun TopBar(
     onOpen: () -> Unit,
     onReload: () -> Unit,
     onTheme: () -> Unit,
+    onConvert: () -> Unit,
 ) {
     val v = LocalVortex.current
     val current = state.current
@@ -433,6 +454,7 @@ private fun TopBar(
                 enabled = state.photos.size > 1,
                 lit = state.shuffled,
             )
+            VortexIconButton(Icons.Convert, "Convert to another format", onClick = onConvert, enabled = current != null)
             VortexIconButton(Icons.Undo, "Undo the last move", onClick = onUndo, enabled = state.canUndo)
             Box {
                 VortexIconButton(Icons.More, "More", onClick = { menu = true })
@@ -444,6 +466,7 @@ private fun TopBar(
                     } else {
                         MenuItem("Shuffle the order") { menu = false; onShuffle() }
                     }
+                    if (current != null) MenuItem("Convert to another format…") { menu = false; onConvert() }
                     MenuItem("Theme: ${v.name}…") { menu = false; onTheme() }
                 }
             }
@@ -584,6 +607,65 @@ private fun TargetButton(
             MenuItem("Move photo here") { menu = false; onMove() }
             MenuItem("Change folder…") { menu = false; onChange() }
             MenuItem("Remove from the list") { menu = false; onRemove() }
+        }
+    }
+}
+
+/**
+ * The formats the photo on screen can become, in the style of the theme
+ * picker. The photo is replaced, not copied; Undo brings the original back.
+ */
+@Composable
+private fun ConvertPicker(name: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val v = LocalVortex.current
+    val own = Names.extension(name)
+    Dialog(onDismissRequest = onDismiss) {
+        VortexCard(
+            Modifier.fillMaxWidth().background(v.bg.copy(alpha = 0.92f), RoundedCornerShape(12.dp)),
+            padding = PaddingValues(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 12.dp),
+        ) {
+            SectionHead("Convert", Modifier.padding(start = 8.dp, bottom = 8.dp))
+            Text(
+                "Replaces $name with the same photo in another format. Undo puts the original back.",
+                color = v.subtle,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
+            )
+            Formats.targets.forEachIndexed { number, format ->
+                val already = own == format.extension
+                val renameOnly = !already && Formats.sameFormat(own, format.extension)
+                val shape = RoundedCornerShape(8.dp)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .alpha(if (already) 0.4f else 1f)
+                        .clickable(enabled = !already, role = Role.Button) { onPick(format.extension) }
+                        .border(1.dp, if (already) Color.Transparent else v.border, shape)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("%02d".format(number + 1), color = v.muted, fontFamily = MonoFont, fontSize = 12.sp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(format.label, color = v.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            when {
+                                already -> "It already is"
+                                renameOnly -> "Only a rename: the same pixels, nothing lost"
+                                format.extension == "png" -> "Lossless; keeps transparency"
+                                format.extension == "jpg" -> "Smaller; opens anywhere"
+                                else -> "Smaller still; keeps transparency"
+                            },
+                            color = v.muted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    VBadge(".${format.extension}", v.accent2)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            VortexButton("Cancel", onClick = onDismiss, modifier = Modifier.align(Alignment.End))
         }
     }
 }

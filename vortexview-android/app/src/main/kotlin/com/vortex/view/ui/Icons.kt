@@ -68,6 +68,18 @@ object Icons {
         }
     }
 
+    /** Two arrows trading places: convert to another format. */
+    val Convert: ImageVector by lazy {
+        icon("Convert") {
+            stroked {
+                moveTo(4f, 8f); lineTo(18f, 8f)
+                moveTo(14f, 4f); lineTo(18f, 8f); lineTo(14f, 12f)
+                moveTo(20f, 16f); lineTo(6f, 16f)
+                moveTo(10f, 12f); lineTo(6f, 16f); lineTo(10f, 20f)
+            }
+        }
+    }
+
     /** A painter's palette: the theme picker. */
     val Palette: ImageVector by lazy {
         icon("Palette") {

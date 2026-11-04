@@ -8,13 +8,18 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vortex.view.core.Folder
+import com.vortex.view.core.Conversion
+import com.vortex.view.core.Formats
 import com.vortex.view.core.Gallery
+import com.vortex.view.core.Move
+import com.vortex.view.core.Names
 import com.vortex.view.core.MoveException
 import com.vortex.view.core.Order
 import com.vortex.view.core.Photo
 import com.vortex.view.data.Places
 import com.vortex.view.data.Prefs
 import com.vortex.view.data.SafStorage
+import com.vortex.view.media.Converter
 import com.vortex.view.media.PhotoLoader
 import com.vortex.view.ui.Themes
 import com.vortex.view.ui.VortexPalette
@@ -58,6 +63,11 @@ class MainViewModel @JvmOverloads constructor(
     private val prefs: Prefs = Prefs(app),
 ) : AndroidViewModel(app) {
     val loader = PhotoLoader(app)
+    private val converter = Converter(app)
+
+    // Originals replaced by a conversion, kept for Undo while the app runs;
+    // anything left from an earlier run can no longer be undone, so it goes.
+    private val stash = java.io.File(app.cacheDir, "undo").apply { deleteRecursively() }
     private val gallery = Gallery(storage)
 
     // The gallery is touched by the file-work thread and, for quick steps, the
@@ -161,14 +171,37 @@ class MainViewModel @JvmOverloads constructor(
     }
 
     fun undo() = background {
-        val move = gallery.undo()
-        if (move == null) {
-            say("Nothing to undo")
-        } else {
-            val count = (state.sent[move.from.id] ?: 0) - 1
-            state = state.copy(sent = if (count > 0) state.sent + (move.from.id to count) else state.sent - move.from.id)
-            say("Put ${move.moved.name} back in ${move.to.name}")
+        when (val change = gallery.undo()) {
+            null -> say("Nothing to undo")
+            is Move -> {
+                val count = (state.sent[change.from.id] ?: 0) - 1
+                state = state.copy(sent = if (count > 0) state.sent + (change.from.id to count) else state.sent - change.from.id)
+                say("Put ${change.moved.name} back in ${change.to.name}")
+            }
+            is Conversion -> {
+                loader.forget(change.original)
+                say("Put ${change.result.name} back as it was (removed ${change.original.name})")
+            }
         }
+    }
+
+    /**
+     * Replaces the photo on screen with the same photo as [extension]. Two
+     * names for one format (JFIF and JPG) is only a rename; Undo puts the
+     * original back either way.
+     */
+    fun convert(extension: String) = background {
+        val photo = gallery.current ?: return@background
+        val encode: ((Photo, java.io.OutputStream) -> Unit)? =
+            if (Formats.sameFormat(Names.extension(photo.name), extension)) {
+                null
+            } else {
+                { source, out -> converter.encode(Uri.parse(source.id), extension, out) }
+            }
+        val change = gallery.convertCurrent(extension, encode, stash)
+        loader.forget(change.original)
+        val how = if (change.stash == null) "renamed, nothing re-encoded" else "the ${Formats.labelOf(Names.extension(photo.name))} is replaced"
+        say("${change.original.name} → ${change.result.name} · $how", action = Action.UNDO)
     }
 
     fun reload() = background { gallery.reload() }

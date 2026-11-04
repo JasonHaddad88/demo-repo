@@ -7,8 +7,10 @@ you pointed at; the next photo slides into its place. Ctrl+Z puts it back.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import tkinter as tk
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -17,8 +19,8 @@ from tkinter import filedialog, messagebox
 
 from PIL import Image, ImageOps, ImageTk
 
-from . import __version__, theme
-from .library import MAX_TARGETS, Gallery, MoveError, Settings, heif_supported, same_folder
+from . import __version__, convert, theme
+from .library import MAX_TARGETS, Conversion, Gallery, MoveError, Settings, heif_supported, same_folder
 from .viewport import Viewport
 
 UI_FONT = "Segoe UI"
@@ -207,6 +209,8 @@ class App:
         self.ground: ImageTk.PhotoImage | None = None
         self.ground_key: tuple | None = None
         self.brand: list[ImageTk.PhotoImage] = []
+        # Originals replaced by a conversion, kept for Undo until the window closes.
+        self.stash_dir: Path | None = None
         self.welcome_art: list[ImageTk.PhotoImage] = []
 
         root.title("VortexView")
@@ -253,6 +257,8 @@ class App:
         self.theme_button.pack(side=tk.RIGHT)
         VButton(top, p, "⛶", self.toggle_fullscreen).pack(side=tk.RIGHT, padx=(0, 8))
         VButton(top, p, "Undo", self.undo).pack(side=tk.RIGHT, padx=(0, 8))
+        self.convert_button = VButton(top, p, "Convert", self.choose_format)
+        self.convert_button.pack(side=tk.RIGHT, padx=(0, 8))
         VButton(top, p, "+", lambda: self.zoom_by(1)).pack(side=tk.RIGHT, padx=(0, 14))
         self.zoom_button = VButton(top, p, "Fit", self.zoom_fit)
         self.zoom_button.pack(side=tk.RIGHT, padx=3)
@@ -403,6 +409,50 @@ class App:
         self.say(f"Shuffled {len(self.gallery.images)} photos   ·   S for a new order, N for name order")
         self.show()
 
+    def choose_format(self) -> None:
+        """The formats the photo on screen can become, as a menu under Convert."""
+        current = self.gallery.current
+        if current is None:
+            self.say("Open a folder of photos first (Ctrl+O)", error=True)
+            return
+        menu = self._menu()
+        menu.add_command(label=f"Replace {current.name} with…", state="disabled")
+        menu.add_separator()
+        for label, suffix in convert.FORMATS:
+            same = convert.same_format(current.suffix, suffix) and current.suffix.lower() == suffix
+            menu.add_command(
+                label=f"{label}  ({suffix})" + (
+                    "   — it already is" if same
+                    else "   — rename only, lossless" if convert.same_format(current.suffix, suffix) else ""
+                ),
+                state="disabled" if same else "normal",
+                command=lambda s=suffix: self.convert_to(s),
+            )
+        button = self.convert_button
+        try:
+            menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+        finally:
+            menu.grab_release()
+
+    def convert_to(self, suffix: str) -> None:
+        """Replaces the photo on screen with the same photo as [suffix]; Ctrl+Z puts the original back."""
+        current = self.gallery.current
+        if current is None:
+            return
+        if self.stash_dir is None:
+            self.stash_dir = Path(tempfile.mkdtemp(prefix="vortexview-undo-"))
+        self.say(f"Converting {current.name} to {convert.label_of(suffix)}…")
+        self.root.update_idletasks()
+        try:
+            record = self.gallery.convert_current(suffix, convert.encoder(current, suffix), self.stash_dir)
+        except MoveError as exc:
+            self.say(str(exc), error=True)
+            return
+        self.loader.forget(record.original)
+        how = "renamed, nothing re-encoded" if record.stash is None else f"the {convert.label_of(record.original.suffix)} is replaced"
+        self.say(f"{record.original.name} → {record.result.name}   ·   {how}   ·   Ctrl+Z to undo")
+        self.show()
+
     def sort_by_name(self) -> None:
         self.gallery.sort_by_name()
         self.settings.shuffle_seed = None
@@ -437,6 +487,8 @@ class App:
             bind(f"<KeyPress-KP_{slot + 1}>", lambda _e, s=slot: self.move_to(s))
         bind("<KeyPress-s>", lambda _e: self.shuffle())
         bind("<KeyPress-S>", lambda _e: self.shuffle())
+        bind("<KeyPress-c>", lambda _e: self.choose_format())
+        bind("<KeyPress-C>", lambda _e: self.choose_format())
         bind("<KeyPress-n>", lambda _e: self.sort_by_name())
         bind("<KeyPress-N>", lambda _e: self.sort_by_name())
         bind("<Control-z>", lambda _e: self.undo())
@@ -580,7 +632,11 @@ class App:
         if record is None:
             self.say("Nothing to undo")
             return
-        self.say(f"Put {record.destination.name} back in {record.destination.parent.name}")
+        if isinstance(record, Conversion):
+            self.loader.forget(record.original)
+            self.say(f"Put {record.result.name} back as it was (removed {record.original.name})")
+        else:
+            self.say(f"Put {record.destination.name} back in {record.destination.parent.name}")
         self.show()
 
     # -- showing ------------------------------------------------------------
@@ -867,6 +923,8 @@ class App:
             self.root.after_cancel(self.poll_job)
         self._forget_zoom()
         self.loader.close()
+        if self.stash_dir is not None:
+            shutil.rmtree(self.stash_dir, ignore_errors=True)
         self.photo = None
         self.icon = None
         self.ground = None

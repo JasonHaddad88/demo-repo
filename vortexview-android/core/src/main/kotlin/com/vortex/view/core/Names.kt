@@ -49,6 +49,13 @@ object Names {
         return if (byLength != 0) byLength else a.compareTo(b)
     }
 
+    /** `IMG_1.jfif` as a `png` is `IMG_1.png`. */
+    fun withExtension(name: String, extension: String): String {
+        val dot = name.lastIndexOf('.')
+        val stem = if (dot > 0) name.substring(0, dot) else name
+        return "$stem.$extension"
+    }
+
     /** `photo.jpg`, or `photo (2).jpg` if that is taken — never overwrite. */
     fun unique(name: String, taken: Set<String>): String {
         if (name.lowercase() !in taken) return name

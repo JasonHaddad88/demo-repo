@@ -36,4 +36,28 @@ class FileStorage : Storage {
         }
         return Photo(destination.absolutePath, destination.name, destination.length(), destination.lastModified())
     }
+
+    override fun open(photo: Photo): java.io.InputStream = File(photo.id).inputStream()
+
+    override fun create(folder: Folder, name: String, write: (java.io.OutputStream) -> Unit): Photo {
+        val file = File(folder.id, name)
+        try {
+            file.outputStream().use(write)
+        } catch (e: Throwable) {
+            file.delete()
+            throw e
+        }
+        return Photo(file.absolutePath, file.name, file.length(), file.lastModified())
+    }
+
+    override fun delete(photo: Photo) {
+        if (!File(photo.id).delete()) throw MoveException("Couldn't remove ${photo.name}")
+    }
+
+    override fun rename(photo: Photo, name: String): Photo {
+        val source = File(photo.id)
+        val renamed = File(source.parentFile, name)
+        if (!source.renameTo(renamed)) throw MoveException("Couldn't rename ${photo.name}")
+        return Photo(renamed.absolutePath, renamed.name, renamed.length(), renamed.lastModified())
+    }
 }

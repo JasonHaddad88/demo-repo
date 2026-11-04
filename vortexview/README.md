@@ -48,6 +48,7 @@ set VortexView as the *Open with* program for your photos.
 | Double-click | Switch between fit-to-window and 100% at the point you clicked |
 | `Ctrl+1` / `Ctrl+0` | 100% (actual pixels) / fit to the window |
 | Drag | Move around a zoomed-in photo |
+| `C` / **Convert** | Replace the photo with the same photo in another format (Ctrl+Z puts it back) |
 | `S` / **Shuffle** | Show the photos in a random order (again for a new one) |
 | `N` / **Name order** | Back to name order, staying on the same photo |
 | `F11` or `⛶` | Full screen (`Esc` to leave) |
@@ -80,6 +81,25 @@ Pick a theme with the button at the top right (it shows the theme's name); it ha
 | **Mono** | No colour at all: black, white and grey |
 | **Bamboo** | Leaf green and pale culm, ghost leaves behind |
 | **Qahwa** | The coffeehouse table: walnut and brass |
+
+## Convert
+
+Turn the photo you're on into another format with **Convert** (or `C`): JPEG, PNG or WebP, BMP, TIFF or GIF.
+**The photo is replaced, not copied**: `IMG_1.jfif` becomes `IMG_1.png`, and
+the JFIF is gone from the folder.
+
+- **Undo brings the original back**, byte for byte: before it goes, VortexView
+  keeps a private copy of it until you close the app.
+- **Nothing is lost on the way:** the new file is written and checked before the
+  original is removed, so a failed conversion changes nothing. If a file of the
+  new name already exists (say a separate `IMG_1.png`), the result is
+  `IMG_1 (2).png`; another photo is never overwritten.
+- **JFIF to JPG is only a rename.** They are the same format under two names, so
+  the pixels aren't touched and no quality is lost. (The same goes for TIFF and
+  TIF.)
+- The photo is turned the right way up first, and the camera details (date,
+  camera, location) come along. JPEG has no transparency, so see-through areas
+  become white.
 
 ## Shuffle
 
@@ -121,7 +141,7 @@ Settings live in `%APPDATA%\VortexView\settings.json`.
 ## Development
 
 ```
-python -m unittest tests.test_vortexview_library tests.test_vortexview_viewport tests.test_vortexview_app
+python -m unittest tests.test_vortexview_library tests.test_vortexview_viewport tests.test_vortexview_convert tests.test_vortexview_app
 ```
 
 `test_vortexview_library` covers scanning, natural order, moving, name

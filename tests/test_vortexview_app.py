@@ -63,6 +63,8 @@ class WindowTests(unittest.TestCase):
         self.settle()
 
     def _close(self):
+        if self.app is None:
+            return  # the test closed the window itself
         try:
             self.app.close()
         except tk.TclError:
@@ -358,6 +360,33 @@ class WindowTests(unittest.TestCase):
             self.settle()
             self.assertEqual(self.app.p.id, tid)
             self.assertTrue(self.app.canvas.find_withtag("ground"), tid)
+
+    # -- convert ----------------------------------------------------------------
+
+    def test_convert_replaces_the_photo_and_ctrl_z_brings_it_back(self):
+        before = (self.photos / "IMG_1.jpg").read_bytes()
+        self.app.convert_to(".png")
+        self.settle()
+        self.assertFalse((self.photos / "IMG_1.jpg").exists(), "the original is replaced")
+        self.assertTrue((self.photos / "IMG_1.png").exists())
+        self.assertEqual(self.app.gallery.current.name, "IMG_1.png")
+        self.assertEqual(self.app.name_label.cget("text"), "IMG_1.png")
+        self.assertIn("IMG_1.jpg → IMG_1.png", self.app.status.cget("text"))
+        self.assertIsNotNone(self.app.photo, "the converted photo is drawn")
+        stash = self.app.stash_dir
+        self.assertTrue(any(stash.iterdir()), "the original is kept for undo")
+
+        self.press("<Control-z>")
+        self.assertEqual((self.photos / "IMG_1.jpg").read_bytes(), before)
+        self.assertFalse((self.photos / "IMG_1.png").exists())
+        self.assertEqual(self.app.gallery.current.name, "IMG_1.jpg")
+
+        self.app.convert_to(".webp")
+        self.app.close()
+        self.assertFalse(stash.exists(), "the kept originals are deleted on close")
+        self.app = None
+        self.root = None
+        gc.collect()
 
     # -- shuffle ----------------------------------------------------------------
 

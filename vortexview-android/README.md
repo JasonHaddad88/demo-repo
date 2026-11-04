@@ -40,6 +40,7 @@ are separate apps.
 | Drag (when zoomed) | Look around the photo |
 | Back (when zoomed) | Back to the whole photo |
 | **Shuffle** (⤮, top) | Show the photos in a random order; tap again for a new one |
+| **Convert** (⇄, top) | Replace the photo with the same photo as JPEG, PNG or WebP; Undo puts it back |
 | Tap the photo | Hide or show the controls (full screen) |
 | 🎨 (top, on the first screen) or ⋮ → *Theme* | Choose one of the seven Vortex themes |
 | Press and hold a folder button | Change that folder, or remove it from the list |
@@ -67,6 +68,24 @@ Choose one with 🎨 on the first screen, or ⋮ → *Theme* later; it has Tawla
 The bar along the top shows how far through the folder you are, as a line in
 the theme's gradient, and each folder button counts the photos you've sent to
 it this session.
+
+## Convert
+
+Turn the photo you're on into another format with **⇄** at the top (or ⋮ → *Convert*): JPEG, PNG or WebP.
+**The photo is replaced, not copied**: `IMG_1.jfif` becomes `IMG_1.png`, and
+the JFIF is gone from the folder.
+
+- **Undo brings the original back**, byte for byte: before it goes, VortexView
+  keeps a private copy of it until you close the app.
+- **Nothing is lost on the way:** the new file is written and checked before the
+  original is removed, so a failed conversion changes nothing. If a file of the
+  new name already exists (say a separate `IMG_1.png`), the result is
+  `IMG_1 (2).png`; another photo is never overwritten.
+- **JFIF to JPG is only a rename.** They are the same format under two names, so
+  the pixels aren't touched and no quality is lost.
+- The photo is turned the right way up first, and the camera details (date,
+  camera, location) come along. JPEG has no transparency, so see-through areas
+  become white.
 
 ## Shuffle
 

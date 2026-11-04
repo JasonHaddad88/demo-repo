@@ -2,6 +2,7 @@ package com.vortex.view
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
@@ -202,6 +203,28 @@ class SortingTest {
         compose.onNodeWithText("Back to name order").performClick()
         waitFor("name order") { !vm.state.shuffled }
         assertEquals(names, vm.state.photos.map { it.name })
+
+        // Convert, by touch: the photo on screen becomes a PNG in place, and Undo brings it back.
+        val before = vm.state.current!!.name
+        val jpegBytes = File(camera, before).readBytes()
+        compose.onNodeWithContentDescription("Convert to another format").performClick()
+        compose.waitForIdle()
+        runCatching {
+            val picker = compose.onNode(isDialog()).captureToImage().asAndroidBitmap()
+            TestStorage().openOutputFile("vortexview-convert-picker.png").use { picker.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        compose.onNodeWithText("PNG").performClick()
+        val png = File(camera, before.removeSuffix(".jpg") + ".png")
+        waitFor("the PNG") { png.exists() && !File(camera, before).exists() }
+        val header = ByteArray(8).also { bytes -> png.inputStream().use { it.read(bytes) } }
+        assertEquals("a real PNG", listOf(0x89, 0x50, 0x4E, 0x47), header.take(4).map { it.toInt() and 0xFF })
+        val decoded = BitmapFactory.decodeFile(png.path)
+        assertEquals(if (before == "IMG_2.jpg") 1200 else 1600, decoded.width)
+        waitFor("the PNG on screen") { vm.state.current?.name == png.name }
+        save("9-converted")
+        compose.onNodeWithContentDescription("Undo the last move").performClick()
+        waitFor("the JPEG back") { File(camera, before).exists() && !png.exists() }
+        assertTrue("undo restores the exact original", File(camera, before).readBytes().contentEquals(jpegBytes))
 
         // Themes: choose one by touch in the theme chooser...
         compose.onNodeWithContentDescription("More").performClick()

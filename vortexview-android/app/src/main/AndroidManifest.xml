@@ -3,8 +3,10 @@
      which grants access to that folder (and only that folder) for good. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- largeHeap: converting decodes a photo at its full size. -->
     <application
         android:allowBackup="false"
+        android:largeHeap="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"

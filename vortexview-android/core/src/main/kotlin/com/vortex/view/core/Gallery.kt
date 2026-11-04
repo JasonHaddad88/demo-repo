@@ -1,15 +1,33 @@
 package com.vortex.view.core
 
+/** Something the gallery did to a file, remembered so it can be undone. */
+sealed interface Change {
+    val index: Int
+}
+
 /** One move, remembered so it can be undone. */
 data class Move(
     val photo: Photo,
     val from: Folder,
     val to: Folder,
     val moved: Photo,
-    val index: Int,
-) {
+    override val index: Int,
+) : Change {
     val renamed: Boolean get() = photo.name != moved.name
 }
+
+/**
+ * One photo replaced by the same photo in another format. [stash] is a private
+ * copy of the original, kept for undo; null when a rename was all it took
+ * (JFIF to JPG: the same pixels, nothing re-encoded).
+ */
+data class Conversion(
+    val original: Photo,
+    val result: Photo,
+    val folder: Folder,
+    val stash: java.io.File?,
+    override val index: Int,
+) : Change
 
 /**
  * The folder you are going through and the photo you are on. Not thread-safe:
@@ -22,7 +40,7 @@ class Gallery(private val storage: Storage) {
     val photos: List<Photo> get() = list
     var index: Int = 0
         private set
-    private val history = ArrayList<Move>()
+    private val history = ArrayList<Change>()
     val canUndo: Boolean get() = history.isNotEmpty()
 
     val current: Photo? get() = list.getOrNull(index)
@@ -105,11 +123,96 @@ class Gallery(private val storage: Storage) {
     }
 
     /**
-     * Puts the last moved photo back where it was and shows it again — even
-     * after another folder was opened. Returns the move that undid it.
+     * Replaces the photo on screen with the same photo as [extension]. [encode]
+     * writes a photo's picture in the new format, or is null when the formats
+     * are the same and renaming is enough. The new file must be complete
+     * before the original goes, and the original is kept in [stashDir] so the
+     * change can be undone.
      */
-    fun undo(): Move? {
+    fun convertCurrent(
+        extension: String,
+        encode: ((Photo, java.io.OutputStream) -> Unit)?,
+        stashDir: java.io.File,
+    ): Conversion {
+        val photo = current ?: throw MoveException("There's no photo to convert")
+        val folder = folder ?: throw MoveException("There's no photo to convert")
+        if (Names.extension(photo.name) == extension.lowercase()) {
+            throw MoveException("${photo.name} is already a .$extension file")
+        }
+        val name = Names.unique(Names.withExtension(photo.name, extension), storage.names(folder))
+        val record = if (encode == null) {
+            Conversion(photo, storage.rename(photo, name), folder, null, index)
+        } else {
+            val made = try {
+                storage.create(folder, name) { out -> encode(photo, out) }
+            } catch (e: MoveException) {
+                throw e
+            } catch (e: Exception) {
+                throw MoveException("Couldn't convert ${photo.name}: ${e.message ?: e.javaClass.simpleName}", e)
+            } catch (e: OutOfMemoryError) {
+                throw MoveException("${photo.name} is too big to convert on this device", e)
+            }
+            // Only now that the new file is whole does the original go, into the stash.
+            stashDir.mkdirs()
+            val stash = java.io.File(stashDir, "${System.nanoTime()}-${photo.name}")
+            try {
+                storage.open(photo).use { input -> stash.outputStream().use { input.copyTo(it) } }
+                storage.delete(photo)
+            } catch (e: Exception) {
+                runCatching { storage.delete(made) }
+                stash.delete()
+                if (e is MoveException) throw e
+                throw MoveException("Couldn't replace ${photo.name}: ${e.message ?: e.javaClass.simpleName}", e)
+            }
+            Conversion(photo, made, folder, stash, index)
+        }
+        history += record
+        list.removeAt(index)
+        insert(record.result)
+        return record
+    }
+
+    /** Adds [photo] where it belongs in the order now, and shows it. */
+    private fun insert(photo: Photo) {
+        val position = list.indexOfFirst { order.comparator.compare(it, photo) > 0 }.let { if (it < 0) list.size else it }
+        list.add(position, photo)
+        index = position
+    }
+
+    private fun undoConversion(last: Conversion): Conversion {
+        if (!storage.exists(last.result)) {
+            history.removeAt(history.size - 1)
+            throw MoveException("Can't undo: ${last.result.name} is no longer in ${last.folder.name}")
+        }
+        val stash = last.stash
+        if (stash != null && !stash.isFile) {
+            history.removeAt(history.size - 1)
+            throw MoveException("Can't undo: the saved copy of ${last.original.name} is gone")
+        }
+        val name = Names.unique(last.original.name, storage.names(last.folder) - last.result.name.lowercase())
+        val back = if (stash == null) {
+            storage.rename(last.result, name)
+        } else {
+            val restored = storage.create(last.folder, name) { out -> stash.inputStream().use { it.copyTo(out) } }
+            storage.delete(last.result)
+            stash.delete()
+            restored
+        }
+        history.removeAt(history.size - 1)
+        list.removeAll { it.id == last.result.id }
+        val open = folder
+        if (open != null && storage.sameFolder(open, last.folder)) insert(back)
+        return Conversion(last.result, back, last.folder, null, last.index)
+    }
+
+    /**
+     * Undoes the last move or conversion and shows the photo again — even
+     * after another folder was opened. Returns the change that undid it.
+     */
+    fun undo(): Change? {
         val last = history.lastOrNull() ?: return null
+        if (last is Conversion) return undoConversion(last)
+        last as Move
         if (!storage.exists(last.moved)) {
             history.removeAt(history.size - 1)
             throw MoveException("Can't undo: ${last.moved.name} is no longer in ${last.to.name}")
@@ -120,12 +223,8 @@ class Gallery(private val storage: Storage) {
         history.removeAt(history.size - 1)
 
         val open = folder
-        if (open != null && storage.sameFolder(open, last.from)) {
-            // Where it belongs in the order now, which may not be the order it left.
-            val position = list.indexOfFirst { order.comparator.compare(it, back) > 0 }.let { if (it < 0) list.size else it }
-            list.add(position, back)
-            index = position
-        }
+        // Where it belongs in the order now, which may not be the order it left.
+        if (open != null && storage.sameFolder(open, last.from)) insert(back)
         return Move(last.moved, last.to, last.from, back, last.index)
     }
 

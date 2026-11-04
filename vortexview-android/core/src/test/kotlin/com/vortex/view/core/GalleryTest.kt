@@ -92,9 +92,9 @@ class GalleryTest {
         gallery.moveCurrent(keep)
         assertTrue(gallery.canUndo)
 
-        assertEquals("c.jpg", gallery.undo()?.moved?.name)
+        assertEquals("c.jpg", (gallery.undo() as Move).moved.name)
         assertEquals("c.jpg", gallery.current?.name)
-        assertEquals("b.jpg", gallery.undo()?.moved?.name)
+        assertEquals("b.jpg", (gallery.undo() as Move).moved.name)
         assertEquals(listOf("a.jpg", "b.jpg", "c.jpg"), gallery.photos.map { it.name })
         assertEquals("b.jpg", gallery.current?.name)
         assertEquals(listOf("a.jpg", "b.jpg", "c.jpg"), names(camera))
@@ -123,7 +123,7 @@ class GalleryTest {
         gallery.open(camera)
         gallery.moveCurrent(keep)
         File(File(camera.id), "a.jpg").writeText("a new photo")
-        assertEquals("a (2).jpg", gallery.undo()?.moved?.name)
+        assertEquals("a (2).jpg", (gallery.undo() as Move).moved.name)
         assertEquals("a new photo", File(File(camera.id), "a.jpg").readText())
     }
 
