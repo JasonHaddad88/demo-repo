@@ -200,7 +200,7 @@ class MainViewModel @JvmOverloads constructor(
             }
         val change = gallery.convertCurrent(extension, encode, stash)
         loader.forget(change.original)
-        val how = if (change.stash == null) "renamed, nothing re-encoded" else "the ${Formats.labelOf(Names.extension(photo.name))} is replaced"
+        val how = if (change.stash == null) "renamed, nothing re-encoded" else "the ${Names.extension(photo.name).uppercase()} is replaced"
         say("${change.original.name} → ${change.result.name} · $how", action = Action.UNDO)
     }
 

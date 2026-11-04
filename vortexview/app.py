@@ -449,7 +449,7 @@ class App:
             self.say(str(exc), error=True)
             return
         self.loader.forget(record.original)
-        how = "renamed, nothing re-encoded" if record.stash is None else f"the {convert.label_of(record.original.suffix)} is replaced"
+        how = "renamed, nothing re-encoded" if record.stash is None else f"the {record.original.suffix.lstrip('.').upper()} is replaced"
         self.say(f"{record.original.name} → {record.result.name}   ·   {how}   ·   Ctrl+Z to undo")
         self.show()
 
