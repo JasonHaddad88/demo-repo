@@ -77,7 +77,7 @@ class MainViewModel @JvmOverloads constructor(
     fun toggleMute() {
         muted = !muted
         prefs.muted = muted
-        playback.setMuted(muted)
+        playback.mute(muted)
     }
     private val converter = Converter(app)
 

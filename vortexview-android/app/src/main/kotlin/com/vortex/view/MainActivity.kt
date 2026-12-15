@@ -255,7 +255,7 @@ fun VortexViewApp(vm: MainViewModel) {
                         if (current.isVideo) {
                             VideoBar(
                                 playback = vm.playback,
-                                knownLength = shown?.takeIf { it.isVideo }?.durationMs ?: -1,
+                                knownLength = shown?.takeIf { it.isVideo }?.durationMs ?: -1L,
                                 muted = vm.muted,
                                 onMute = vm::toggleMute,
                             )

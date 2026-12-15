@@ -71,7 +71,7 @@ class VideoPlayback(context: Context) {
 
     /** Plays [photo] from the start, unless it is already the one playing. */
     fun show(photo: Photo, muted: Boolean) {
-        setMuted(muted)
+        mute(muted)
         if (photoId == photo.id) return
         photoId = photo.id
         error = null
@@ -115,7 +115,7 @@ class VideoPlayback(context: Context) {
         positionMs = ms.coerceAtLeast(0)
     }
 
-    fun setMuted(muted: Boolean) {
+    fun mute(muted: Boolean) {
         this.muted = muted
         player?.volume = if (muted) 0f else 1f
     }
