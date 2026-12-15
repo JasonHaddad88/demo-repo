@@ -10,7 +10,7 @@ data class Folder(val id: String, val name: String)
  * A photo or a video inside a folder: VortexView sorts both the same way.
  * [id] is likewise the storage's own handle. [modified] is the file's date in
  * milliseconds, which on a phone is when it was taken, downloaded or copied
- * there: what "newest first" goes by.
+ * there: what "newest first" and "oldest first" go by.
  */
 data class Photo(
     val id: String,

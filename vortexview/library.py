@@ -33,8 +33,10 @@ MAX_TARGETS = 9
 # The orders the folder can be gone through in.
 ORDER_NAME = "name"
 ORDER_ADDED = "added"  # newest first
+ORDER_OLDEST = "oldest"  # date added, oldest first
 ORDER_SHUFFLE = "shuffle"
-ORDERS = (ORDER_NAME, ORDER_ADDED, ORDER_SHUFFLE)
+ORDERS = (ORDER_NAME, ORDER_ADDED, ORDER_OLDEST, ORDER_SHUFFLE)
+DATE_ORDERS = (ORDER_ADDED, ORDER_OLDEST)
 
 
 def heif_supported() -> bool:
@@ -182,7 +184,8 @@ class Gallery:
         # The seed of the shuffle in force, or None when not shuffled. Like
         # the date-added order, it carries over to the next folder opened.
         self.shuffle_seed: int | None = None
-        self.by_added = False
+        # ORDER_ADDED (newest first) or ORDER_OLDEST while going by date added; else None.
+        self.date_order: str | None = None
         # Each file's date added, read once per scan so the order holds still
         # while you sort: a file keeps its place even if moving it out and
         # back would give it a new date on disk.
@@ -192,7 +195,7 @@ class Gallery:
     def order(self) -> str:
         if self.shuffle_seed is not None:
             return ORDER_SHUFFLE
-        return ORDER_ADDED if self.by_added else ORDER_NAME
+        return self.date_order or ORDER_NAME
 
     def added(self, path: Path) -> float:
         when = self._added.get(path)
@@ -203,9 +206,10 @@ class Gallery:
     def _key(self, path: Path):
         if self.shuffle_seed is not None:
             return (shuffle_key(self.shuffle_seed, path.name), natural_key(path.name))
-        if self.by_added:
-            # Newest first; files that arrived together stay in name order.
-            return (-self.added(path), natural_key(path.name))
+        if self.date_order is not None:
+            # Files that arrived together stay in name order, either way round.
+            when = self.added(path)
+            return (-when if self.date_order == ORDER_ADDED else when, natural_key(path.name))
         return natural_key(path.name)
 
     def _sorted(self, paths: list[Path]) -> list[Path]:
@@ -218,7 +222,7 @@ class Gallery:
         """Shows the photos in a new random order, from the top of it. Files
         are never renamed: only the viewing order changes."""
         self.shuffle_seed = seed if seed is not None else random.getrandbits(63)
-        self.by_added = False
+        self.date_order = None
         self.images.sort(key=self._key)
         self.index = 0
         return self.shuffle_seed
@@ -227,22 +231,23 @@ class Gallery:
         """Back to name order, staying on the photo you're looking at."""
         current = self.current
         self.shuffle_seed = None
-        self.by_added = False
+        self.date_order = None
         self.images.sort(key=self._key)
         if current is not None:
             self.index = self.images.index(current)
 
-    def sort_by_added(self) -> None:
-        """Newest first, by the date each file arrived in the folder, from the
-        newest. Files are never renamed: only the viewing order changes."""
+    def sort_by_added(self, oldest: bool = False) -> None:
+        """By the date each file arrived in the folder, newest first (or
+        [oldest] first), from the top. Files are never renamed: only the
+        viewing order changes."""
         self.shuffle_seed = None
-        self.by_added = True
+        self.date_order = ORDER_OLDEST if oldest else ORDER_ADDED
         self.images = self._sorted(self.images)
         self.index = 0
 
     def set_order(self, order: str, seed: int | None = None) -> None:
         """Sets the order without re-sorting: for before a folder is opened."""
-        self.by_added = order == ORDER_ADDED
+        self.date_order = order if order in DATE_ORDERS else None
         self.shuffle_seed = (seed if seed is not None else random.getrandbits(63)) if order == ORDER_SHUFFLE else None
 
     @property
@@ -491,7 +496,7 @@ class Settings:
     geometry: str = ""
     theme: str = "vortex"
     shuffle_seed: int | None = None
-    # "name", "added" (newest first) or "shuffle" (with shuffle_seed).
+    # "name", "added" (newest first), "oldest" (oldest first) or "shuffle" (with shuffle_seed).
     order: str = ORDER_NAME
     muted: bool = False
 

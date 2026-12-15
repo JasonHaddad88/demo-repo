@@ -39,7 +39,7 @@ are separate apps.
 | Pinch, or double-tap | Zoom in where your fingers are; double-tap again to fit |
 | Drag (when zoomed) | Look around the photo |
 | Back (when zoomed) | Back to the whole photo |
-| ⋮ → *Newest first (date added)* | The newest photos and videos first |
+| ⋮ → *Newest first* / *Oldest first (date added)* | The newest, or the oldest, photos and videos first |
 | **Shuffle** (⤮, top) | Show the photos in a random order; tap again for a new one |
 | ▶ / ❚❚ under a video | Play or pause it; drag the bar to go anywhere in it |
 | 🔊 under a video | Sound on or off (remembered) |
@@ -47,7 +47,7 @@ are separate apps.
 | Tap the photo | Hide or show the controls (full screen) |
 | 🎨 (top, on the first screen) or ⋮ → *Theme* | Choose one of the seven Vortex themes |
 | Press and hold a folder button | Change that folder, or remove it from the list |
-| ⋮ menu | Open another folder, read the folder again, newest first, or back to name order |
+| ⋮ menu | Open another folder, read the folder again, newest or oldest first, or back to name order |
 
 ## Looks
 
@@ -110,11 +110,12 @@ Formats: whatever your phone plays. Every Android phone plays MP4, 3GP, WebM and
 MKV with H.264, VP8 or VP9; most newer ones also HEVC (iPhone and many Android
 cameras) and AV1. Also listed: MOV, M4V, AVI, TS/MTS/M2TS, MPEG, WMV, FLV.
 
-## Newest first
+## Newest or oldest first
 
 ⋮ → **Newest first (date added)** puts the newest photos and videos at the top,
-and starts you there. The badge at the top says *newest* while it's on;
-⋮ → **Back to name order** (or *Name order* on the message) goes back.
+and starts you there; ⋮ → **Oldest first (date added)** does the opposite. The
+badge at the top says *newest* or *oldest* while one is on; ⋮ → **Back to name
+order** (or *Name order* on the message) goes back.
 
 "Newest" is each file's date as the phone keeps it: when the photo or video was
 taken, downloaded, or copied into the folder. (Android's folder picker, which
@@ -125,7 +126,8 @@ Files with the same date stay in name order.
   returns to its place, even when the move back gave it a new date (as copying
   between internal storage and an SD card does).
 - It's still on when you open another folder, and when you open the app again.
-- ⋮ → *Read the folder again* puts anything that arrived since at the top.
+- ⋮ → *Read the folder again* takes in anything that arrived since: at the top
+  in newest first, at the end in oldest first.
 
 ## Shuffle
 

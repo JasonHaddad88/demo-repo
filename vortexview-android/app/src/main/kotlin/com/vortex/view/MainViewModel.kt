@@ -45,6 +45,8 @@ data class UiState(
     val shuffled: Boolean = false,
     /** Newest first, by each file's date. */
     val newest: Boolean = false,
+    /** Oldest first, by each file's date. */
+    val oldest: Boolean = false,
     /** How many photos have gone into each folder this session, by folder id. */
     val sent: Map<String, Int> = emptyMap(),
 ) {
@@ -114,6 +116,7 @@ class MainViewModel @JvmOverloads constructor(
                 val seed = prefs.shuffleSeed
                 when {
                     prefs.order == ORDER_NEWEST -> gallery.useOrder(Order.Newest)
+                    prefs.order == ORDER_OLDEST -> gallery.useOrder(Order.Oldest)
                     seed != null && prefs.order != ORDER_NAME -> gallery.useOrder(Order.Shuffled(seed))
                 }
                 gallery.open(folder, startAt = prefs.lastPhoto)
@@ -252,6 +255,15 @@ class MainViewModel @JvmOverloads constructor(
         say("Newest first, by date added", action = Action.NAME_ORDER)
     }
 
+    /** Oldest first, from the oldest: by each file's date. */
+    fun sortByOldest() = background {
+        if (gallery.photos.isEmpty()) return@background
+        gallery.sortByOldest()
+        prefs.shuffleSeed = null
+        prefs.order = ORDER_OLDEST
+        say("Oldest first, by date added", action = Action.NAME_ORDER)
+    }
+
     /**
      * Steps right away, on the calling thread, so a swipe lands without a
      * flicker. False at either end, or while a move is still running.
@@ -300,6 +312,7 @@ class MainViewModel @JvmOverloads constructor(
             busy = false,
             shuffled = gallery.order is Order.Shuffled,
             newest = gallery.order is Order.Newest,
+            oldest = gallery.order is Order.Oldest,
         )
         if (current != null) prefs.lastPhoto = current.name
     }
@@ -316,6 +329,7 @@ class MainViewModel @JvmOverloads constructor(
     private companion object {
         const val ORDER_NAME = "name"
         const val ORDER_NEWEST = "newest"
+        const val ORDER_OLDEST = "oldest"
         const val ORDER_SHUFFLE = "shuffle"
     }
 }

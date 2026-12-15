@@ -378,6 +378,31 @@ class NewestFirstTest {
     }
 
     @Test
+    fun `oldest first, from the top, with ties in name order`() {
+        val folder = dated("IMG_1.jpg" to 10, "IMG_2.jpg" to 30, "IMG_3.jpg" to 20, "VID_4.mp4" to 40, "IMG_5.jpg" to 20)
+        val gallery = Gallery(storage)
+        gallery.open(folder)
+        gallery.go(3)
+        gallery.sortByOldest()
+        assertEquals(listOf("IMG_1.jpg", "IMG_3.jpg", "IMG_5.jpg", "IMG_2.jpg", "VID_4.mp4"), gallery.names())
+        assertEquals(0, gallery.index)
+        assertEquals(Order.Oldest, gallery.order)
+    }
+
+    @Test
+    fun `undo puts a photo back in its place in oldest first`() {
+        val folder = dated("IMG_1.jpg" to 10, "IMG_2.jpg" to 30, "IMG_3.jpg" to 20)
+        val keep = folder("Keep")
+        val gallery = Gallery(storage).apply { open(folder); sortByOldest() }
+        val before = gallery.names()
+        val move = gallery.moveCurrent(keep)
+        File(move.moved.id).setLastModified(1_800_000_000_000L)
+        gallery.undo()
+        assertEquals(before, gallery.names())
+        assertEquals("IMG_1.jpg", gallery.current?.name)
+    }
+
+    @Test
     fun `newest first carries over to the next folder`() {
         val gallery = Gallery(storage)
         gallery.useOrder(Order.Newest)

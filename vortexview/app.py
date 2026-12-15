@@ -23,7 +23,7 @@ from PIL import Image, ImageOps, ImageTk
 
 from . import __version__, convert, theme, video
 from .library import (
-    MAX_TARGETS, ORDER_ADDED, ORDER_NAME, ORDER_SHUFFLE, Conversion, Gallery, MoveError, Settings,
+    MAX_TARGETS, ORDER_ADDED, ORDER_NAME, ORDER_OLDEST, ORDER_SHUFFLE, Conversion, Gallery, MoveError, Settings,
     heif_supported, is_video, same_folder,
 )
 from .viewport import Viewport
@@ -457,17 +457,21 @@ class App:
         self.say(f"Shuffled {len(self.gallery.images)} files   ·   S for a new order, N for name order")
         self.show()
 
-    def sort_by_added(self) -> None:
-        """Newest first, by when each file arrived in the folder, from the newest."""
+    def sort_by_added(self, oldest: bool = False) -> None:
+        """By when each file arrived in the folder: newest first, or [oldest] first."""
         if not self.gallery.images:
             self.say("Open a folder of photos first (Ctrl+O)", error=True)
             return
-        self.gallery.sort_by_added()
-        self.settings.order = ORDER_ADDED
+        self.gallery.sort_by_added(oldest)
+        self.settings.order = ORDER_OLDEST if oldest else ORDER_ADDED
         self.settings.shuffle_seed = None
         self.settings.save(self.settings_file)
-        self.say("Newest first, by date added   ·   N for name order")
+        other = "D for newest first" if oldest else "O for oldest first"
+        self.say(f"{'Oldest' if oldest else 'Newest'} first, by date added   ·   {other}, N for name order")
         self.show()
+
+    def sort_by_oldest(self) -> None:
+        self.sort_by_added(oldest=True)
 
     def choose_format(self) -> None:
         """The formats the photo on screen can become, as a menu under Convert."""
@@ -524,7 +528,7 @@ class App:
         self.say("Back to name order")
         self.show()
 
-    ORDER_LABELS = {ORDER_NAME: "Name", ORDER_ADDED: "Newest", ORDER_SHUFFLE: "Shuffled"}
+    ORDER_LABELS = {ORDER_NAME: "Name", ORDER_ADDED: "Newest", ORDER_OLDEST: "Oldest", ORDER_SHUFFLE: "Shuffled"}
 
     def _show_order(self) -> None:
         """The order button names the order in force, and lights up when it isn't name order."""
@@ -533,12 +537,15 @@ class App:
         self.order_button.set_lit(order != ORDER_NAME)
 
     def choose_order(self) -> None:
-        """Name order, newest first, or shuffled, as a menu under the order button."""
+        """Name order, newest or oldest first, or shuffled, as a menu under the order button."""
         menu = self._menu()
         choice = tk.StringVar(value=self.gallery.order)
         menu.add_radiobutton(label="Name order    N", value=ORDER_NAME, variable=choice, command=self.sort_by_name)
         menu.add_radiobutton(
             label="Date added, newest first    D", value=ORDER_ADDED, variable=choice, command=self.sort_by_added,
+        )
+        menu.add_radiobutton(
+            label="Date added, oldest first    O", value=ORDER_OLDEST, variable=choice, command=self.sort_by_oldest,
         )
         menu.add_radiobutton(
             label=("New shuffle" if self.gallery.order == ORDER_SHUFFLE else "Shuffle") + "    S",
@@ -573,6 +580,8 @@ class App:
         bind("<KeyPress-N>", lambda _e: self.sort_by_name())
         bind("<KeyPress-d>", lambda _e: self.sort_by_added())
         bind("<KeyPress-D>", lambda _e: self.sort_by_added())
+        bind("<KeyPress-o>", lambda _e: self.sort_by_oldest())
+        bind("<KeyPress-O>", lambda _e: self.sort_by_oldest())
         # A video: K plays and pauses (as Space does), J and L go back and on 10 seconds.
         bind("<KeyPress-k>", lambda _e: self.video_toggle())
         bind("<KeyPress-K>", lambda _e: self.video_toggle())
@@ -843,7 +852,9 @@ class App:
         total = len(self.gallery.images)
         text = f"{self.gallery.index + 1:0{len(str(total))}d} / {total}"
         order = self.gallery.order
-        return text + {ORDER_SHUFFLE: "   ·   shuffled", ORDER_ADDED: "   ·   newest first"}.get(order, "")
+        return text + {
+            ORDER_SHUFFLE: "   ·   shuffled", ORDER_ADDED: "   ·   newest first", ORDER_OLDEST: "   ·   oldest first",
+        }.get(order, "")
 
     def _render(self, quick: bool = False) -> None:
         picture, view = self.picture, self.view

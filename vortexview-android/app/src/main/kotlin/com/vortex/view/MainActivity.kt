@@ -239,6 +239,7 @@ fun VortexViewApp(vm: MainViewModel) {
                     onShuffle = vm::shuffle,
                     onNameOrder = vm::sortByName,
                     onNewest = vm::sortByNewest,
+                    onOldest = vm::sortByOldest,
                     onOpen = { openFolder.launch(vm.pickerStart()) },
                     onReload = vm::reload,
                     onTheme = { picking = true },
@@ -304,7 +305,7 @@ private fun Welcome(onOpen: () -> Unit, onTheme: () -> Unit) {
                     "Open a folder",
                     "Choose the folders they go into",
                     "Tap a folder to move the photo or video there",
-                    "Swipe to skip; see the newest first, or shuffle",
+                    "Swipe to skip; see the newest or oldest first, or shuffle",
                 )
                 steps.forEachIndexed { i, step -> StepRow(i + 1, step, first = i == 0) }
                 Spacer(Modifier.height(22.dp))
@@ -416,6 +417,7 @@ private fun TopBar(
     onShuffle: () -> Unit,
     onNameOrder: () -> Unit,
     onNewest: () -> Unit,
+    onOldest: () -> Unit,
     onOpen: () -> Unit,
     onReload: () -> Unit,
     onTheme: () -> Unit,
@@ -456,9 +458,9 @@ private fun TopBar(
                             Spacer(Modifier.width(6.dp))
                             VBadge("shuffled", v.accent)
                         }
-                        if (state.newest) {
+                        if (state.newest || state.oldest) {
                             Spacer(Modifier.width(6.dp))
-                            VBadge("newest", v.accent)
+                            VBadge(if (state.newest) "newest" else "oldest", v.accent)
                         }
                     }
                     val details = buildList {
@@ -501,7 +503,10 @@ private fun TopBar(
                     if (!state.newest) {
                         MenuItem("Newest first (date added)") { menu = false; onNewest() }
                     }
-                    if (state.shuffled || state.newest) {
+                    if (!state.oldest) {
+                        MenuItem("Oldest first (date added)") { menu = false; onOldest() }
+                    }
+                    if (state.shuffled || state.newest || state.oldest) {
                         MenuItem("Back to name order") { menu = false; onNameOrder() }
                     }
                     if (!state.shuffled) {

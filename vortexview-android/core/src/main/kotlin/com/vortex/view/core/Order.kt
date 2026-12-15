@@ -18,6 +18,12 @@ sealed interface Order {
             compareByDescending<Photo> { it.modified }.thenBy(Names.naturalOrder) { it.name }
     }
 
+    /** Oldest first, by the same date; files with the same date keep name order. */
+    data object Oldest : Order {
+        override val comparator: Comparator<Photo> =
+            compareBy<Photo> { it.modified }.thenBy(Names.naturalOrder) { it.name }
+    }
+
     /**
      * A random order. Each photo's place comes from its name and [seed] alone,
      * so moving photos out never reshuffles the rest, a photo added later

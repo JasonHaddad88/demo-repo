@@ -63,6 +63,13 @@ class Gallery(private val storage: Storage) {
         index = 0
     }
 
+    /** Oldest first, from the oldest. */
+    fun sortByOldest() {
+        order = Order.Oldest
+        list.sortWith(order.comparator)
+        index = 0
+    }
+
     /** Back to name order, staying on the photo you're looking at. */
     fun sortByName() {
         val currentName = current?.name

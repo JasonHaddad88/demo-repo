@@ -334,6 +334,34 @@ class AddedOrderTests(unittest.TestCase):
         self.assertEqual(self.gallery.order, library.ORDER_ADDED)
         self.assertIsNone(self.gallery.shuffle_seed)
 
+    def test_oldest_first_from_the_top(self):
+        self.gallery.go(3)
+        self.gallery.sort_by_added(oldest=True)
+        # IMG_3 and IMG_4 arrived together: still name order between them.
+        self.assertEqual(self.names(), ["IMG_1.jpg", "IMG_3.jpg", "IMG_4.jpg", "IMG_2.jpg", "clip.mp4"])
+        self.assertEqual(self.gallery.index, 0)
+        self.assertEqual(self.gallery.order, library.ORDER_OLDEST)
+        self.gallery.sort_by_added()
+        self.assertEqual(self.gallery.order, library.ORDER_ADDED)
+        self.assertEqual(self.names()[0], "clip.mp4")
+
+    def test_oldest_first_holds_still_through_move_and_undo(self):
+        self.gallery.sort_by_added(oldest=True)
+        before = self.names()
+        self.gallery.go(1)
+        self.gallery.move_current(self.keep)
+        self.assertEqual(self.gallery.current.name, "IMG_4.jpg")
+        self.dates["IMG_3.jpg"] = 999.0  # the move back would make it the newest file
+        self.gallery.undo()
+        self.assertEqual(self.names(), before)
+        self.assertEqual(self.gallery.current.name, "IMG_3.jpg")
+
+    def test_oldest_first_carries_over_to_the_next_folder(self):
+        other = Gallery()
+        other.set_order(library.ORDER_OLDEST)
+        other.open(self.photos)
+        self.assertEqual([p.name for p in other.images][0], "IMG_1.jpg")
+
     def test_shuffle_and_name_order_leave_it(self):
         self.gallery.sort_by_added()
         self.gallery.shuffle(seed=4)
@@ -417,6 +445,9 @@ class SettingsTests(unittest.TestCase):
             old.write_text(json.dumps({"shuffle_seed": 99}))
             self.assertEqual(Settings.load(old).order, "shuffle")
             self.assertEqual(Settings.load(old).shuffle_seed, 99)
+            old.write_text(json.dumps({"order": "oldest", "shuffle_seed": 99}))
+            self.assertEqual(Settings.load(old).order, "oldest")
+            self.assertIsNone(Settings.load(old).shuffle_seed)
             old.write_text(json.dumps({"order": "added", "shuffle_seed": 99}))
             self.assertEqual(Settings.load(old).order, "added")
             self.assertIsNone(Settings.load(old).shuffle_seed)

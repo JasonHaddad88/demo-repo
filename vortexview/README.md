@@ -52,6 +52,7 @@ set VortexView as the *Open with* program for your photos.
 | Drag | Move around a zoomed-in photo |
 | `C` / **Convert** | Replace the photo with the same photo in another format (Ctrl+Z puts it back) |
 | `D` / **Newest** | Newest first, by date added |
+| `O` / **Oldest** | Oldest first, by date added |
 | `S` / **Shuffle** | Show the photos in a random order (again for a new one) |
 | `N` / **Name** | Back to name order, staying on the same photo |
 | `Space` or `K`, or click the video | Play / pause a video |
@@ -134,16 +135,17 @@ choices, or use the keys:
 
 - **Name** (`N`): Explorer's order (`IMG_2` before `IMG_10`), staying on the
   photo you're on.
-- **Newest** (`D`): newest first, by **date added**, from the newest. That's
-  the date Windows shows as *Date created*: when the file was copied,
-  downloaded or saved into the folder. The order holds still while you sort:
-  a moved file that Ctrl+Z puts back returns to its place, not to the top.
-  Press `F5` to read the folder again and put files that arrived since at the
-  top.
+- **Newest** (`D`) or **Oldest** (`O`): by **date added**, newest first or
+  oldest first, from the top. That's the date Windows shows as *Date
+  created*: when the file was copied, downloaded or saved into the folder.
+  Files that arrived together stay in name order. The order holds still while
+  you sort: a moved file that Ctrl+Z puts back returns to its place, not to
+  the end. Press `F5` to read the folder again and take in files that arrived
+  since (at the top in Newest, at the end in Oldest).
 - **Shuffle** (`S`), below.
 
-Like a shuffle, Newest carries over to the next folder you open and is still
-in force when VortexView reopens.
+Like a shuffle, Newest and Oldest carry over to the next folder you open and
+are still in force when VortexView reopens.
 
 ## Shuffle
 

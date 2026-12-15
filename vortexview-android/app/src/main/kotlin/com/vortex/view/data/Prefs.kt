@@ -32,7 +32,7 @@ class Prefs(context: Context, name: String = "vortexview") {
         }
 
     /**
-     * "name", "newest" or "shuffle" (with [shuffleSeed]); null in settings from
+     * "name", "newest", "oldest" or "shuffle" (with [shuffleSeed]); null in settings from
      * before newest-first, when the seed alone said whether it was shuffled.
      */
     var order: String?

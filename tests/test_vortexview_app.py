@@ -435,6 +435,18 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(self.app.order_button.lit)
         self.assertEqual(Settings.load(self.settings_file).order, "name")
 
+    def test_o_sorts_oldest_first(self):
+        dates = {"IMG_1.jpg": 10.0, "IMG_2.jpg": 30.0, "IMG_3.png": 20.0}
+        with mock.patch.object(library, "added_time", side_effect=lambda path: dates.get(path.name, 0.0)):
+            self.press("d")
+            self.press("o")
+        self.assertEqual([p.name for p in self.app.gallery.images], ["IMG_1.jpg", "IMG_3.png", "IMG_2.jpg"])
+        self.assertEqual(self.app.gallery.index, 0)
+        self.assertIn("oldest first", self.app.position_label.cget("text"))
+        self.assertTrue(self.app.order_button.lit)
+        self.assertEqual(self.app.order_button.cget("text"), "Oldest ▾")
+        self.assertEqual(Settings.load(self.settings_file).order, "oldest")
+
     def test_newest_first_is_there_after_a_restart(self):
         dates = {"IMG_1.jpg": 10.0, "IMG_2.jpg": 30.0, "IMG_3.png": 20.0}
         with mock.patch.object(library, "added_time", side_effect=lambda path: dates.get(path.name, 0.0)):
