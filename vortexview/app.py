@@ -1,7 +1,8 @@
 """The VortexView window.
 
-Look at a photo, press a key or click a button, and it moves into the folder
-you pointed at; the next photo slides into its place. Ctrl+Z puts it back.
+Look at a photo (or watch a video), press a key or click a button, and it
+moves into the folder you pointed at; the next one slides into its place.
+Ctrl+Z puts it back.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tkinter as tk
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -19,8 +21,11 @@ from tkinter import filedialog, messagebox
 
 from PIL import Image, ImageOps, ImageTk
 
-from . import __version__, convert, theme
-from .library import MAX_TARGETS, Conversion, Gallery, MoveError, Settings, heif_supported, same_folder
+from . import __version__, convert, theme, video
+from .library import (
+    MAX_TARGETS, ORDER_ADDED, ORDER_NAME, ORDER_SHUFFLE, Conversion, Gallery, MoveError, Settings,
+    heif_supported, is_video, same_folder,
+)
 from .viewport import Viewport
 
 UI_FONT = "Segoe UI"
@@ -28,6 +33,8 @@ MONO_FONT = "Consolas"
 # Zooming in loads the photo at full size, up to this many pixels a side
 # (a 12000 x 9000 photo still fits comfortably in memory).
 FULL_SIDE = 12000
+# The strip under a video with play, the time, the seek bar and the sound.
+CONTROLS_H = 46
 
 
 def _register_heif() -> None:
@@ -38,15 +45,36 @@ def _register_heif() -> None:
 
 
 class Picture:
-    """A decoded photo, already shrunk to at most screen size."""
+    """A decoded photo, already shrunk to at most screen size; for a video, its first frame."""
 
-    def __init__(self, image: Image.Image | None, original_size: tuple[int, int], error: str = "") -> None:
+    def __init__(
+        self,
+        image: Image.Image | None,
+        original_size: tuple[int, int],
+        error: str = "",
+        duration: float | None = None,
+        is_video: bool = False,
+    ) -> None:
         self.image = image
         self.original_size = original_size
         self.error = error
+        self.duration = duration
+        self.is_video = is_video
 
 
 def decode(path: Path, max_side: int) -> Picture:
+    if is_video(path):
+        if not video.available():
+            return Picture(
+                None, (0, 0), is_video=True,
+                error=f"{path.name} is a video. To play videos here, install PyAV:  py -m pip install av sounddevice"
+                "\n\nIt can still be moved like a photo.",
+            )
+        try:
+            image, info = video.poster(path, max_side)
+        except Exception as exc:  # noqa: BLE001 - shown, not fatal; it can still be moved
+            return Picture(None, (0, 0), f"Can't play {path.name}: {exc}", is_video=True)
+        return Picture(image, info.size, duration=info.duration, is_video=True)
     try:
         with Image.open(path) as source:
             original = source.size
@@ -191,7 +219,7 @@ class App:
         self.settings = Settings.load(settings_file)
         self.p = theme.palette(self.settings.theme)
         self.gallery = Gallery()
-        self.gallery.shuffle_seed = self.settings.shuffle_seed
+        self.gallery.set_order(self.settings.order, self.settings.shuffle_seed)
         side = max(root.winfo_screenwidth(), root.winfo_screenheight(), 1024)
         self.loader = Loader(min(side, 4096))
         self.photo: ImageTk.PhotoImage | None = None
@@ -212,6 +240,13 @@ class App:
         # Originals replaced by a conversion, kept for Undo until the window closes.
         self.stash_dir: Path | None = None
         self.welcome_art: list[ImageTk.PhotoImage] = []
+        # The video on screen: its player, the last picture shown, and the timer that drives it.
+        self.player: video.Player | None = None
+        self.video_frame: Image.Image | None = None
+        self.video_job: str | None = None
+        self.video_controls_at = 0.0
+        self.seek_drag: float | None = None  # where the seek bar is being dragged to, 0..1
+        self.video_note = ""
 
         root.title("VortexView")
         root.minsize(640, 420)
@@ -263,9 +298,9 @@ class App:
         self.zoom_button = VButton(top, p, "Fit", self.zoom_fit)
         self.zoom_button.pack(side=tk.RIGHT, padx=3)
         VButton(top, p, "−", lambda: self.zoom_by(-1)).pack(side=tk.RIGHT, padx=(14, 0))
-        self.name_order_button = VButton(top, p, "Name order", self.sort_by_name)
-        self.shuffle_button = VButton(top, p, "Shuffle", self.shuffle, kind="primary")
-        self.shuffle_button.pack(side=tk.RIGHT)
+        # One button for the order, showing the one in force; it opens a menu of all three.
+        self.order_button = VButton(top, p, "Name ▾", self.choose_order, kind="primary")
+        self.order_button.pack(side=tk.RIGHT)
 
         # Last, so the buttons have their room first and the name takes what is left.
         info = tk.Frame(top, background=p.glass)
@@ -310,6 +345,7 @@ class App:
         for child in self.target_bar.winfo_children():
             child.destroy()
         self.target_buttons: list[VButton] = []
+        self.target_head: tk.Label | None = None
 
         if not self.settings.targets:
             self._section_head(self.target_bar, "Where should photos go?").pack(side=tk.LEFT, padx=(0, 14))
@@ -323,7 +359,8 @@ class App:
             ).pack(side=tk.LEFT)
             return
 
-        self._section_head(self.target_bar, "Move this photo to").pack(side=tk.LEFT, padx=(0, 14))
+        self.target_head = self._section_head(self.target_bar, self._move_head())
+        self.target_head.pack(side=tk.LEFT, padx=(0, 14))
         for slot, folder in enumerate(self.settings.targets):
             path = Path(folder)
             missing = not path.is_dir()
@@ -344,6 +381,10 @@ class App:
             background=p.glass, foreground=p.muted, font=(UI_FONT, 9),
         ).pack(side=tk.RIGHT)
 
+    def _move_head(self) -> str:
+        current = self.gallery.current
+        return "Move this video to" if current is not None and is_video(current) else "Move this photo to"
+
     def _menu(self) -> tk.Menu:
         """A menu in the theme's colours (as far as the system lets a menu be coloured)."""
         p = self.p
@@ -354,7 +395,7 @@ class App:
 
     def _target_menu(self, event: tk.Event, slot: int) -> None:
         menu = self._menu()
-        menu.add_command(label="Move photo here", command=lambda: self.move_to(slot))
+        menu.add_command(label="Move it here", command=lambda: self.move_to(slot))
         menu.add_command(label="Change folder…", command=lambda: self.change_target(slot))
         menu.add_command(label="Open in Explorer", command=lambda: self.reveal(Path(self.settings.targets[slot])))
         menu.add_separator()
@@ -394,7 +435,13 @@ class App:
         self._build()
         self.say(status[0], error=status[1])
         self.root.update_idletasks()
-        if self.picture is not None and self.picture.image is not None:
+        self._redraw()
+
+    def _redraw(self) -> None:
+        """Draws what is on screen again, after a resize or a change of theme."""
+        if self.picture is not None and self.picture.is_video and self.shown_path is not None:
+            self._render_video()
+        elif self.picture is not None and self.picture.image is not None:
             self._render()
         else:
             self.show()
@@ -405,8 +452,21 @@ class App:
             self.say("Nothing to shuffle")
             return
         self.settings.shuffle_seed = self.gallery.shuffle()
+        self.settings.order = ORDER_SHUFFLE
         self.settings.save(self.settings_file)
-        self.say(f"Shuffled {len(self.gallery.images)} photos   ·   S for a new order, N for name order")
+        self.say(f"Shuffled {len(self.gallery.images)} files   ·   S for a new order, N for name order")
+        self.show()
+
+    def sort_by_added(self) -> None:
+        """Newest first, by when each file arrived in the folder, from the newest."""
+        if not self.gallery.images:
+            self.say("Open a folder of photos first (Ctrl+O)", error=True)
+            return
+        self.gallery.sort_by_added()
+        self.settings.order = ORDER_ADDED
+        self.settings.shuffle_seed = None
+        self.settings.save(self.settings_file)
+        self.say("Newest first, by date added   ·   N for name order")
         self.show()
 
     def choose_format(self) -> None:
@@ -414,6 +474,9 @@ class App:
         current = self.gallery.current
         if current is None:
             self.say("Open a folder of photos first (Ctrl+O)", error=True)
+            return
+        if is_video(current):
+            self.say("Convert works on photos: a video can be moved, but not converted", error=True)
             return
         menu = self._menu()
         menu.add_command(label=f"Replace {current.name} with…", state="disabled")
@@ -437,7 +500,7 @@ class App:
     def convert_to(self, suffix: str) -> None:
         """Replaces the photo on screen with the same photo as [suffix]; Ctrl+Z puts the original back."""
         current = self.gallery.current
-        if current is None:
+        if current is None or is_video(current):
             return
         if self.stash_dir is None:
             self.stash_dir = Path(tempfile.mkdtemp(prefix="vortexview-undo-"))
@@ -456,19 +519,36 @@ class App:
     def sort_by_name(self) -> None:
         self.gallery.sort_by_name()
         self.settings.shuffle_seed = None
+        self.settings.order = ORDER_NAME
         self.settings.save(self.settings_file)
         self.say("Back to name order")
         self.show()
 
+    ORDER_LABELS = {ORDER_NAME: "Name", ORDER_ADDED: "Newest", ORDER_SHUFFLE: "Shuffled"}
+
     def _show_order(self) -> None:
-        """Shuffle lights up while shuffled, and Name order appears beside it."""
-        shuffled = self.gallery.shuffle_seed is not None
-        self.shuffle_button.set_lit(shuffled)
-        if shuffled and self.name_order_button.winfo_manager() != "pack":
-            # Packed after Shuffle, so it sits to its left.
-            self.name_order_button.pack(side=tk.RIGHT, padx=(0, 8), after=self.shuffle_button)
-        elif not shuffled:
-            self.name_order_button.pack_forget()
+        """The order button names the order in force, and lights up when it isn't name order."""
+        order = self.gallery.order
+        self.order_button.configure(text=f"{self.ORDER_LABELS[order]} ▾")
+        self.order_button.set_lit(order != ORDER_NAME)
+
+    def choose_order(self) -> None:
+        """Name order, newest first, or shuffled, as a menu under the order button."""
+        menu = self._menu()
+        choice = tk.StringVar(value=self.gallery.order)
+        menu.add_radiobutton(label="Name order    N", value=ORDER_NAME, variable=choice, command=self.sort_by_name)
+        menu.add_radiobutton(
+            label="Date added, newest first    D", value=ORDER_ADDED, variable=choice, command=self.sort_by_added,
+        )
+        menu.add_radiobutton(
+            label=("New shuffle" if self.gallery.order == ORDER_SHUFFLE else "Shuffle") + "    S",
+            value=ORDER_SHUFFLE, variable=choice, command=self.shuffle,
+        )
+        button = self.order_button
+        try:
+            menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+        finally:
+            menu.grab_release()
 
     def _bind_keys(self) -> None:
         bind = self.root.bind
@@ -478,7 +558,7 @@ class App:
         bind("<Next>", lambda _e: self.step(10))
         bind("<Home>", lambda _e: self.jump(0))
         bind("<End>", lambda _e: self.jump(len(self.gallery.images) - 1))
-        bind("<space>", lambda _e: self.step(1))
+        bind("<space>", lambda _e: self._space())
         bind("<BackSpace>", lambda _e: self.step(-1))
         bind("<KeyPress-m>", lambda _e: self.move_to(0))
         bind("<KeyPress-M>", lambda _e: self.move_to(0))
@@ -491,6 +571,15 @@ class App:
         bind("<KeyPress-C>", lambda _e: self.choose_format())
         bind("<KeyPress-n>", lambda _e: self.sort_by_name())
         bind("<KeyPress-N>", lambda _e: self.sort_by_name())
+        bind("<KeyPress-d>", lambda _e: self.sort_by_added())
+        bind("<KeyPress-D>", lambda _e: self.sort_by_added())
+        # A video: K plays and pauses (as Space does), J and L go back and on 10 seconds.
+        bind("<KeyPress-k>", lambda _e: self.video_toggle())
+        bind("<KeyPress-K>", lambda _e: self.video_toggle())
+        bind("<KeyPress-j>", lambda _e: self.video_skip(-10))
+        bind("<KeyPress-J>", lambda _e: self.video_skip(-10))
+        bind("<KeyPress-l>", lambda _e: self.video_skip(10))
+        bind("<KeyPress-L>", lambda _e: self.video_skip(10))
         bind("<Control-z>", lambda _e: self.undo())
         bind("<Control-Z>", lambda _e: self.undo())
         bind("<Control-o>", lambda _e: self.choose_folder())
@@ -542,9 +631,19 @@ class App:
             self.show()
             return
         self.settings.last_folder = str(self.gallery.folder)
-        count = len(self.gallery.images)
-        self.say(f"{count} photo{'s' if count != 1 else ''} in {self.gallery.folder}")
+        self.say(f"{self._count_text()} in {self.gallery.folder}")
         self.show()
+
+    def _count_text(self) -> str:
+        """ "12 photos", "12 photos and 3 videos", "1 video"."""
+        videos = self.gallery.video_count
+        photos = len(self.gallery.images) - videos
+        parts = []
+        if photos or not videos:
+            parts.append(f"{photos} photo{'s' if photos != 1 else ''}")
+        if videos:
+            parts.append(f"{videos} video{'s' if videos != 1 else ''}")
+        return " and ".join(parts)
 
     def reload(self) -> None:
         try:
@@ -611,10 +710,13 @@ class App:
 
         target = Path(self.settings.targets[slot])
         moving = self.gallery.current
+        # Windows can't move a file that is open, and a playing video is.
+        self._stop_video()
         try:
             record = self.gallery.move_current(target)
         except MoveError as exc:
             self.say(str(exc), error=True)
+            self.show()  # the video carries on from the start
             return
         if moving is not None:
             self.loader.forget(moving)
@@ -653,6 +755,8 @@ class App:
     def show(self) -> None:
         current = self.gallery.current
         total = len(self.gallery.images)
+        if self.player is not None and self.player.path != current:
+            self._stop_video()
         if current is None:
             self._forget_zoom()
             self.shown_path = None
@@ -664,14 +768,16 @@ class App:
             if self.gallery.folder is None:
                 self._message("Open a folder of photos\n\nCtrl+O, or the “Open folder” button", welcome=True)
             elif self.gallery.history:
-                self._message(f"All done — no photos left in\n{self.gallery.folder}\n\nCtrl+Z puts the last one back")
+                self._message(f"All done — nothing left in\n{self.gallery.folder}\n\nCtrl+Z puts the last one back")
             else:
-                self._message(f"No photos in\n{self.gallery.folder}")
+                self._message(f"No photos or videos in\n{self.gallery.folder}")
             return
 
         self.position_label.configure(text=self._position())
         self.name_label.configure(text=current.name)
         self._show_order()
+        if self.target_head is not None:
+            self.target_head.configure(text=spaced(self._move_head(), "\u2009"))
         self.root.title(f"{current.name} ({self.gallery.index + 1} of {total}) — VortexView")
         self.settings.last_image = str(current)
 
@@ -710,7 +816,9 @@ class App:
 
     def _display(self, path: Path, picture: Picture) -> None:
         self.picture = picture
-        if picture.image is None:
+        if picture.is_video:
+            self._show_video(path, picture)
+        elif picture.image is None:
             self._message(picture.error, error=True)
         else:
             if self.view is None:
@@ -726,13 +834,16 @@ class App:
             size = 0
         width, height = picture.original_size
         details = f"{width} × {height}   ·   " if width else ""
+        if picture.is_video:
+            details = f"video   ·   {details}{video.clock_text(picture.duration)}   ·   "
         self.position_label.configure(text=f"{self._position()}   ·   {details}{_human_size(size)}")
 
     def _position(self) -> str:
         """Mono and zero-padded, as Tawla prints its numbers: "007 / 120"."""
         total = len(self.gallery.images)
         text = f"{self.gallery.index + 1:0{len(str(total))}d} / {total}"
-        return text + ("   ·   shuffled" if self.gallery.shuffle_seed is not None else "")
+        order = self.gallery.order
+        return text + {ORDER_SHUFFLE: "   ·   shuffled", ORDER_ADDED: "   ·   newest first"}.get(order, "")
 
     def _render(self, quick: bool = False) -> None:
         picture, view = self.picture, self.view
@@ -800,15 +911,27 @@ class App:
 
     def _drag_start(self, event: tk.Event) -> None:
         self.drag_from = (event.x, event.y)
+        if self.player is not None:
+            self._video_press(event.x, event.y)
 
     def _drag(self, event: tk.Event) -> None:
+        if self.seek_drag is not None:
+            self.seek_drag = self._track_fraction(event.x)
+            self._draw_controls()
+            return
         if self.drag_from is None or not self._zoomable() or not self.view.zoomed:
             return
         self.view.pan(event.x - self.drag_from[0], event.y - self.drag_from[1])
         self.drag_from = (event.x, event.y)
         self._render(quick=True)
 
-    def _drag_end(self, _event: tk.Event) -> None:
+    def _drag_end(self, event: tk.Event) -> None:
+        if self.seek_drag is not None:
+            fraction, self.seek_drag = self._track_fraction(event.x), None
+            if self.player is not None and self.player.duration:
+                self.player.seek(fraction * self.player.duration)
+            self.drag_from = None
+            return
         if self.drag_from is not None and self._zoomable() and self.view.zoomed:
             self._render()  # the sharp version, now the mouse has stopped
         self.drag_from = None
@@ -888,10 +1011,178 @@ class App:
 
     def _after_resize(self) -> None:
         self.resize_job = None
-        if self.picture is not None and self.picture.image is not None:
-            self._render()
+        self._redraw()
+
+    # -- video --------------------------------------------------------------
+
+    def _video_box(self) -> tuple[int, int]:
+        """The room a video has: the photo area less the strip of controls under it."""
+        return max(self.canvas.winfo_width(), 2), max(self.canvas.winfo_height() - CONTROLS_H, 2)
+
+    def _show_video(self, path: Path, picture: Picture) -> None:
+        """The first frame at once, then the video plays, with its sound."""
+        if self.player is None and picture.image is not None:
+            self.video_frame = picture.image
+            self.video_note = ""
+            try:
+                self.player = video.Player(path, self._video_box(), sound=True, muted=self.settings.muted)
+            except Exception as exc:  # noqa: BLE001 - the first frame stays; it can still be moved
+                self.player = None
+                self.video_note = f"Can't play {path.name}: {exc}"
+                self.say(self.video_note, error=True)
+            else:
+                if self.player.has_sound or not self.player.audio:
+                    self.video_note = ""
+                else:
+                    self.video_note = "Playing without sound: " + (
+                        "install sounddevice" if not video.sound_available() else "no sound device"
+                    )
+                self.player.play()
+                self._video_tick()
+        self._render_video()
+
+    def _render_video(self) -> None:
+        picture = self.picture
+        if picture is None or picture.image is None:
+            self._message(picture.error if picture is not None else "", error=True)
+            return
+        self.canvas.delete("all")
+        self.photo = None
+        self._draw_ground()
+        self._draw_video_frame()
+        self._draw_controls()
+        if self.player is not None:
+            self.player.set_box(self._video_box())
+
+    def _draw_video_frame(self, image: Image.Image | None = None) -> None:
+        if image is not None:
+            self.video_frame = image
+        frame = self.video_frame
+        if frame is None:
+            return
+        box = self._video_box()
+        size = video.fit(frame.size, box)
+        if abs(size[0] - frame.width) > 2 or abs(size[1] - frame.height) > 2:
+            # Until the player catches up with a resize, or for the first frame.
+            frame = frame.resize(size, Image.BILINEAR)
+        self.photo = ImageTk.PhotoImage(frame)
+        self.canvas.delete("frame")
+        self.canvas.create_image(box[0] // 2, box[1] // 2, image=self.photo, tags=("frame",))
+
+    def _track(self) -> tuple[int, int, int]:
+        """The seek bar's left and right ends and its height on the canvas."""
+        width = self.canvas.winfo_width()
+        y = self.canvas.winfo_height() - CONTROLS_H // 2
+        return 180, max(width - 140, 200), y
+
+    def _track_fraction(self, x: float) -> float:
+        left, right, _ = self._track()
+        return max(0.0, min(1.0, (x - left) / max(right - left, 1)))
+
+    def _draw_controls(self) -> None:
+        p = self.p
+        canvas = self.canvas
+        canvas.delete("controls")
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        top = height - CONTROLS_H
+        mid = top + CONTROLS_H // 2
+        canvas.create_rectangle(0, top, width, height, fill=p.glass, outline="", tags=("controls",))
+        canvas.create_line(0, top, width, top, fill=p.border, tags=("controls",))
+        player = self.player
+        playing = player is not None and player.playing
+        canvas.create_text(
+            30, mid, text="❚❚" if playing else "▶", fill=p.accent if player else p.muted,
+            font=(UI_FONT, 14, "bold"), tags=("controls", "play"),
+        )
+        duration = player.duration if player is not None else (self.picture.duration if self.picture else None)
+        at = player.position() if player is not None else 0.0
+        if self.seek_drag is not None and duration:
+            at = self.seek_drag * duration
+        canvas.create_text(
+            62, mid, text=f"{video.clock_text(at)} / {video.clock_text(duration)}", anchor="w",
+            fill=p.text, font=(MONO_FONT, 10), tags=("controls", "time"),
+        )
+        left, right, _ = self._track()
+        done = left + (right - left) * (min(at / duration, 1.0) if duration else 0.0)
+        canvas.create_line(left, mid, right, mid, fill=p.border_strong, width=4, capstyle="round", tags=("controls",))
+        canvas.create_line(left, mid, done, mid, fill=p.accent, width=4, capstyle="round", tags=("controls", "done"))
+        canvas.create_oval(done - 7, mid - 7, done + 7, mid + 7, fill=p.accent2, outline="", tags=("controls", "knob"))
+        if self.video_note or player is None:
+            sound, colour = "NO SOUND", p.muted
+        elif not player.audio:
+            sound, colour = "NO SOUND", p.muted
         else:
-            self.show()
+            sound, colour = ("MUTED", p.muted) if player.muted else ("SOUND ON", p.accent2)
+        canvas.create_text(
+            width - 20, mid, text=spaced(sound), anchor="e", fill=colour,
+            font=(UI_FONT, 9, "bold"), tags=("controls", "mute"),
+        )
+
+    def _video_press(self, x: int, y: int) -> None:
+        """A click on a video: the controls under it, or play and pause anywhere else."""
+        if y < self.canvas.winfo_height() - CONTROLS_H:
+            self.video_toggle()
+            return
+        left, right, _ = self._track()
+        if x < 50:
+            self.video_toggle()
+        elif left - 10 <= x <= right + 10:
+            self.seek_drag = self._track_fraction(x)
+            self._draw_controls()
+        elif x > right + 20:
+            self.toggle_mute()
+
+    def _video_tick(self) -> None:
+        """Shows each picture of the playing video when its time comes."""
+        self.video_job = None
+        player = self.player
+        if player is None:
+            return
+        image = player.frame_due()
+        if image is not None:
+            self._draw_video_frame(image)
+        now = time.monotonic()
+        if image is not None or now - self.video_controls_at > 0.25:
+            self.video_controls_at = now
+            self._draw_controls()
+        if player.error:
+            self.say(f"Can't play {player.path.name}: {player.error}", error=True)
+            player.error = ""
+        self.video_job = self.root.after(10, self._video_tick)
+
+    def _stop_video(self) -> None:
+        if self.video_job is not None:
+            self.root.after_cancel(self.video_job)
+            self.video_job = None
+        if self.player is not None:
+            player, self.player = self.player, None
+            player.close()
+        self.video_frame = None
+        self.seek_drag = None
+
+    def _space(self) -> None:
+        """Space plays and pauses a video, and goes to the next photo otherwise."""
+        if self.player is not None:
+            self.video_toggle()
+        else:
+            self.step(1)
+
+    def video_toggle(self) -> None:
+        if self.player is not None:
+            self.player.toggle()
+            self._draw_controls()
+
+    def video_skip(self, seconds: float) -> None:
+        if self.player is not None:
+            self.player.seek(self.player.position() + seconds)
+            self._draw_controls()
+
+    def toggle_mute(self) -> None:
+        self.settings.muted = not self.settings.muted
+        if self.player is not None:
+            self.player.muted = self.settings.muted
+        self.settings.save(self.settings_file)
+        self._draw_controls()
 
     # -- odds and ends ------------------------------------------------------
 
@@ -921,6 +1212,7 @@ class App:
         self.settings.save(self.settings_file)
         if self.poll_job is not None:
             self.root.after_cancel(self.poll_job)
+        self._stop_video()
         self._forget_zoom()
         self.loader.close()
         if self.stash_dir is not None:
@@ -954,12 +1246,38 @@ def _sharp_on_high_dpi() -> None:
         pass
 
 
+def check_video() -> int:
+    """Encodes a tiny clip and plays its first frame back; exit code 0 if it all works."""
+    import av
+
+    if not video.sound_available():
+        return 2  # the PortAudio library sounddevice needs wasn't bundled
+    with tempfile.TemporaryDirectory() as folder:
+        clip = Path(folder) / "check.mp4"
+        with av.open(str(clip), "w") as out:
+            stream = out.add_stream("mpeg4", rate=10)
+            stream.codec_context.width, stream.codec_context.height = 64, 48
+            stream.codec_context.pix_fmt = "yuv420p"
+            for i in range(5):
+                frame = av.VideoFrame.from_image(Image.new("RGB", (64, 48), (i * 50, 0, 0)))
+                frame.pts = i
+                for packet in stream.encode(frame):
+                    out.mux(packet)
+            for packet in stream.encode():
+                out.mux(packet)
+        image, info = video.poster(clip, 64)
+    return 0 if image.size == (64, 48) and info.size == (64, 48) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] in ("-h", "--help"):
-        print("VortexView — open a folder of photos and move each one into a folder you choose.\n")
-        print("usage: vortexview [FOLDER or PHOTO]")
+        print("VortexView — open a folder of photos and videos and move each one into a folder you choose.\n")
+        print("usage: vortexview [FOLDER, PHOTO or VIDEO]")
         return 0
+    if args and args[0] == "--check-video":
+        # For the build: proves the bundled PyAV and sounddevice load and decode.
+        return check_video()
     if args and args[0] in ("-V", "--version"):
         print(f"VortexView {__version__}")
         return 0

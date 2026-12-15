@@ -23,7 +23,7 @@ class LibraryTestCase(unittest.TestCase):
         self.photos = self.root / "Photos"
         self.keep = self.root / "Keepers"
         self.keep.mkdir()
-        for name in ("IMG_10.jpg", "IMG_2.jpg", "IMG_1.JPG", "beach.png", "notes.txt", "clip.mp4"):
+        for name in ("IMG_10.jpg", "IMG_2.jpg", "IMG_1.JPG", "beach.png", "notes.txt", "song.mp3"):
             touch(self.photos / name, name.encode())
         self.gallery = Gallery()
         self.gallery.open(self.photos)
@@ -33,8 +33,30 @@ class LibraryTestCase(unittest.TestCase):
 
 
 class ScanTests(LibraryTestCase):
-    def test_only_images_in_natural_order(self):
+    def test_only_photos_and_videos_in_natural_order(self):
         self.assertEqual(self.names(), ["beach.png", "IMG_1.JPG", "IMG_2.jpg", "IMG_10.jpg"])
+        touch(self.photos / "clip.mp4", b"clip.mp4")
+        self.gallery.reload()
+        self.assertEqual(self.names(), ["beach.png", "clip.mp4", "IMG_1.JPG", "IMG_2.jpg", "IMG_10.jpg"])
+
+    def test_videos_are_recognised(self):
+        touch(self.photos / "clip.mp4", b"clip.mp4")
+        self.gallery.reload()
+        for name in ("a.mp4", "b.MOV", "c.mkv", "d.webm", "e.avi", "f.m4v", "g.3gp", "h.wmv"):
+            self.assertTrue(library.is_video(Path(name)), name)
+        for name in ("a.jpg", "b.png", "c.txt", "d.mp3"):
+            self.assertFalse(library.is_video(Path(name)), name)
+        self.assertEqual(self.gallery.video_count, 1)
+
+    def test_a_video_moves_and_comes_back_like_a_photo(self):
+        touch(self.photos / "clip.mp4", b"clip.mp4")
+        self.gallery.reload()
+        self.gallery.go_to(self.names().index("clip.mp4"))
+        self.gallery.move_current(self.keep)
+        self.assertEqual((self.keep / "clip.mp4").read_bytes(), b"clip.mp4")
+        self.assertNotIn("clip.mp4", self.names())
+        self.gallery.undo()
+        self.assertEqual(self.gallery.current.name, "clip.mp4")
 
     def test_hidden_files_are_skipped(self):
         touch(self.photos / ".hidden.jpg")
@@ -280,13 +302,94 @@ class ShuffleTests(unittest.TestCase):
         self.assertEqual(self.gallery.shuffle_seed, seed)
 
 
+class AddedOrderTests(unittest.TestCase):
+    """Newest first. The dates come from a table rather than the disk, which
+    can't be told when a file was created."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.photos = self.root / "Photos"
+        self.keep = self.root / "Keepers"
+        self.keep.mkdir()
+        self.dates = {"IMG_1.jpg": 100.0, "IMG_2.jpg": 300.0, "IMG_3.jpg": 200.0, "clip.mp4": 400.0, "IMG_4.jpg": 200.0}
+        for name in self.dates:
+            touch(self.photos / name)
+        patcher = mock.patch.object(library, "added_time", side_effect=lambda path: self.dates.get(path.name, 0.0))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.gallery = Gallery()
+        self.gallery.open(self.photos)
+
+    def names(self):
+        return [p.name for p in self.gallery.images]
+
+    def test_newest_first_from_the_top(self):
+        self.gallery.go(3)
+        self.gallery.sort_by_added()
+        # IMG_3 and IMG_4 arrived together: name order between them.
+        self.assertEqual(self.names(), ["clip.mp4", "IMG_2.jpg", "IMG_3.jpg", "IMG_4.jpg", "IMG_1.jpg"])
+        self.assertEqual(self.gallery.index, 0)
+        self.assertEqual(self.gallery.order, library.ORDER_ADDED)
+        self.assertIsNone(self.gallery.shuffle_seed)
+
+    def test_shuffle_and_name_order_leave_it(self):
+        self.gallery.sort_by_added()
+        self.gallery.shuffle(seed=4)
+        self.assertEqual(self.gallery.order, library.ORDER_SHUFFLE)
+        self.gallery.sort_by_added()
+        self.gallery.go(1)
+        self.gallery.sort_by_name()
+        self.assertEqual(self.gallery.order, library.ORDER_NAME)
+        self.assertEqual(self.names(), ["clip.mp4", "IMG_1.jpg", "IMG_2.jpg", "IMG_3.jpg", "IMG_4.jpg"])
+        self.assertEqual(self.gallery.current.name, "IMG_2.jpg")
+
+    def test_moving_and_undo_keep_the_place_even_with_a_new_date_on_disk(self):
+        self.gallery.sort_by_added()
+        before = self.names()
+        self.gallery.go(2)
+        self.gallery.move_current(self.keep)
+        self.assertEqual(self.gallery.current.name, "IMG_4.jpg")
+        self.dates["IMG_3.jpg"] = 999.0  # the move back would make it the newest file
+        self.gallery.undo()
+        self.assertEqual(self.names(), before)
+        self.assertEqual(self.gallery.current.name, "IMG_3.jpg")
+
+    def test_a_new_file_lands_at_the_top_after_a_reload(self):
+        self.gallery.sort_by_added()
+        self.dates["IMG_new.jpg"] = 1000.0
+        touch(self.photos / "IMG_new.jpg")
+        self.gallery.reload()
+        self.assertEqual(self.names()[0], "IMG_new.jpg")
+
+    def test_a_converted_photo_keeps_its_place(self):
+        self.gallery.sort_by_added()
+        self.gallery.go(1)
+        self.gallery.convert_current(".png", lambda src, dst: dst.write_bytes(b"png"), self.root / "stash")
+        self.assertEqual(self.names(), ["clip.mp4", "IMG_2.png", "IMG_3.jpg", "IMG_4.jpg", "IMG_1.jpg"])
+        self.assertEqual(self.gallery.current.name, "IMG_2.png")
+
+    def test_the_order_carries_over_to_the_next_folder(self):
+        other = Gallery()
+        other.set_order(library.ORDER_ADDED)
+        other.open(self.photos)
+        self.assertEqual([p.name for p in other.images][0], "clip.mp4")
+
+    def test_real_dates_come_from_the_disk(self):
+        mock.patch.stopall()
+        path = touch(self.root / "real.jpg")
+        self.assertGreater(library.added_time(path), 0)
+        self.assertEqual(library.added_time(self.root / "missing.jpg"), 0.0)
+
+
 class SettingsTests(unittest.TestCase):
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "nested" / "settings.json"
             settings = Settings(
                 last_folder="C:/Photos", targets=["C:/Keep", "D:/Rejects"], geometry="900x700+10+10",
-                theme="gtx", shuffle_seed=12345,
+                theme="gtx", shuffle_seed=12345, order="shuffle", muted=True,
             )
             settings.save(path)
             loaded = Settings.load(path)
@@ -303,6 +406,20 @@ class SettingsTests(unittest.TestCase):
             broken.write_text(json.dumps({"shuffle_seed": "nope", "theme": ""}))
             self.assertIsNone(Settings.load(broken).shuffle_seed)
             self.assertEqual(Settings.load(broken).theme, "vortex")
+            broken.write_text(json.dumps({"order": "sideways"}))
+            self.assertEqual(Settings.load(broken).order, "name")
+            broken.write_text(json.dumps({"order": "shuffle"}))  # a shuffle with no seed
+            self.assertEqual(Settings.load(broken).order, "name")
+
+    def test_settings_from_before_date_added_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp) / "old.json"
+            old.write_text(json.dumps({"shuffle_seed": 99}))
+            self.assertEqual(Settings.load(old).order, "shuffle")
+            self.assertEqual(Settings.load(old).shuffle_seed, 99)
+            old.write_text(json.dumps({"order": "added", "shuffle_seed": 99}))
+            self.assertEqual(Settings.load(old).order, "added")
+            self.assertIsNone(Settings.load(old).shuffle_seed)
 
     def test_add_target_dedupes_and_caps(self):
         settings = Settings()

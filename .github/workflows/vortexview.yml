@@ -26,11 +26,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Pillow, HEIC support and PyInstaller
-        run: python -m pip install --upgrade pip pillow pillow-heif pyinstaller
+      - name: Install Pillow, HEIC support, video (PyAV, sounddevice) and PyInstaller
+        run: python -m pip install --upgrade pip pillow pillow-heif av sounddevice pyinstaller
 
       - name: Test on real Windows (the window tests open a real window)
-        run: python -m unittest tests.test_vortexview_library tests.test_vortexview_viewport tests.test_vortexview_convert tests.test_vortexview_app -v
+        run: python -m unittest tests.test_vortexview_library tests.test_vortexview_viewport tests.test_vortexview_convert tests.test_vortexview_video tests.test_vortexview_app -v
 
       - name: Build VortexView.exe
         run: |
@@ -40,6 +40,8 @@ jobs:
             --icon VortexView.ico `
             --paths . `
             --collect-all pillow_heif `
+            --collect-all av `
+            --collect-all sounddevice `
             vortexview/VortexView.pyw
 
       - name: Check the exe starts
@@ -49,6 +51,10 @@ jobs:
           $p = Start-Process -FilePath dist\VortexView.exe -ArgumentList '--version' -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'VortexView.exe did not exit: it probably failed to start' }
           if ($p.ExitCode -ne 0) { throw "VortexView.exe exited with code $($p.ExitCode)" }
+          # And that the bundled FFmpeg decodes a video and the sound library loads.
+          $v = Start-Process -FilePath dist\VortexView.exe -ArgumentList '--check-video' -PassThru
+          if (-not $v.WaitForExit(120000)) { $v.Kill(); throw 'VortexView.exe --check-video did not finish' }
+          if ($v.ExitCode -ne 0) { throw "VortexView.exe --check-video failed with code $($v.ExitCode)" }
           Get-Item dist\VortexView.exe | Select-Object Name, Length | Out-Host
 
       - uses: actions/upload-artifact@v4

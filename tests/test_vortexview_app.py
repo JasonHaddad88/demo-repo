@@ -4,6 +4,7 @@
 import gc
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,12 +15,18 @@ try:
     from PIL import Image
 
     from vortexview import app as app_module
+    from vortexview import library
     from vortexview.app import App
     from vortexview.library import Settings
 
     HAVE_GUI = True
 except Exception:  # noqa: BLE001 - no tkinter, no Pillow
     HAVE_GUI = False
+
+try:
+    from tests.test_vortexview_video import HAVE_AV, make_video
+except Exception:  # noqa: BLE001
+    HAVE_AV = False
 
 
 def make_photo(path: Path, size=(1200, 800), colour=(200, 80, 40), rotate_tag=None) -> Path:
@@ -400,15 +407,163 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.app.gallery.images), sorted(names))
         self.assertEqual(self.app.gallery.index, 0)
         self.assertIn("shuffled", self.app.position_label.cget("text"))
-        self.assertTrue(self.app.shuffle_button.lit)
-        self.assertEqual(self.app.name_order_button.winfo_manager(), "pack")
+        self.assertTrue(self.app.order_button.lit)
+        self.assertEqual(self.app.order_button.cget("text"), "Shuffled ▾")
         self.assertEqual(Settings.load(self.settings_file).shuffle_seed, self.app.gallery.shuffle_seed)
         self.assertEqual(sorted(os.listdir(self.photos)), sorted(os.listdir(self.photos)), "files untouched")
         self.press("n")
         self.assertIsNone(self.app.gallery.shuffle_seed)
         self.assertEqual([p.name for p in self.app.gallery.images], names)
-        self.assertFalse(self.app.shuffle_button.lit)
-        self.assertEqual(self.app.name_order_button.winfo_manager(), "")
+        self.assertFalse(self.app.order_button.lit)
+        self.assertEqual(self.app.order_button.cget("text"), "Name ▾")
+
+    # -- date added -------------------------------------------------------------
+
+    def test_d_sorts_newest_first_and_n_goes_back(self):
+        dates = {"IMG_1.jpg": 10.0, "IMG_2.jpg": 30.0, "IMG_3.png": 20.0}
+        with mock.patch.object(library, "added_time", side_effect=lambda path: dates.get(path.name, 0.0)):
+            self.press("Right")
+            self.press("d")
+        self.assertEqual([p.name for p in self.app.gallery.images], ["IMG_2.jpg", "IMG_3.png", "IMG_1.jpg"])
+        self.assertEqual(self.app.gallery.current.name, "IMG_2.jpg")
+        self.assertIn("newest first", self.app.position_label.cget("text"))
+        self.assertTrue(self.app.order_button.lit)
+        self.assertEqual(self.app.order_button.cget("text"), "Newest ▾")
+        self.assertEqual(Settings.load(self.settings_file).order, "added")
+        self.press("n")
+        self.assertEqual([p.name for p in self.app.gallery.images], ["IMG_1.jpg", "IMG_2.jpg", "IMG_3.png"])
+        self.assertFalse(self.app.order_button.lit)
+        self.assertEqual(Settings.load(self.settings_file).order, "name")
+
+    def test_newest_first_is_there_after_a_restart(self):
+        dates = {"IMG_1.jpg": 10.0, "IMG_2.jpg": 30.0, "IMG_3.png": 20.0}
+        with mock.patch.object(library, "added_time", side_effect=lambda path: dates.get(path.name, 0.0)):
+            self.app.sort_by_added()
+            self.settle()
+            self.app.close()
+            self.root = tk.Tk()
+            self.app = App(self.root, settings_file=self.settings_file)
+            self.app.start()
+            self.settle()
+        self.assertEqual([p.name for p in self.app.gallery.images], ["IMG_2.jpg", "IMG_3.png", "IMG_1.jpg"])
+
+    # -- videos -------------------------------------------------------------------
+
+    def add_clip(self, name="clip.mp4", audio=False):
+        if not HAVE_AV:
+            self.skipTest("PyAV is needed to play videos")
+        make_video(self.photos / name, audio=audio)
+        self.app.reload()
+        self.app.jump([p.name for p in self.app.gallery.images].index(name))
+        self.settle()
+
+    def wait(self, test, seconds=5.0):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            self.root.update()
+            if test():
+                return
+            time.sleep(0.01)
+        self.fail("timed out")
+
+    def test_a_video_is_listed_and_plays(self):
+        self.add_clip()
+        self.assertIn("1 video", self.app._count_text())
+        self.assertIn("V\u2009I\u2009D\u2009E\u2009O", self.app.target_head.cget("text"))
+        self.assertIsNotNone(self.app.player)
+        self.assertTrue(self.app.player.playing, "it starts playing by itself")
+        self.assertIn("video", self.app.position_label.cget("text"))
+        self.assertIn("0:02", self.app.position_label.cget("text"))
+        self.assertTrue(self.app.canvas.find_withtag("controls"))
+        self.wait(lambda: self.app.player.position() > 0.5)
+        self.wait(lambda: self.app.canvas.find_withtag("frame"))
+        # The frame fills the room above the controls (it is scaled up to fit).
+        left, top, right, bottom = self.app.canvas.bbox("frame")
+        width, height = self.app._video_box()
+        self.assertTrue(right - left >= width - 4 or bottom - top >= height - 4)
+
+    def test_space_plays_and_pauses_a_video_and_steps_through_photos(self):
+        self.add_clip()
+        self.press("space")
+        self.assertFalse(self.app.player.playing)
+        self.press("k")
+        self.assertTrue(self.app.player.playing)
+        self.assertEqual(self.app.gallery.current.name, "clip.mp4")  # first in name order
+        self.press("Right")
+        self.assertIsNone(self.app.player, "leaving a video stops it")
+        self.press("space")
+        self.assertEqual(self.app.gallery.current.name, "IMG_2.jpg")
+
+    def test_j_and_l_seek(self):
+        self.add_clip()
+        self.press("space")
+        self.press("l")
+        self.assertAlmostEqual(self.app.player.position(), 1.95, delta=0.1)
+        self.press("j")
+        self.assertEqual(self.app.player.position(), 0.0)
+
+    def test_clicking_the_seek_bar(self):
+        self.add_clip()
+        self.press("space")
+        left, right, y = self.app._track()
+        x = left + (right - left) * 0.5
+        self.app._drag_start(mock.Mock(x=x, y=y))
+        self.app._drag_end(mock.Mock(x=x, y=y))
+        self.assertAlmostEqual(self.app.player.position(), 1.0, delta=0.1)
+        self.assertFalse(self.app.player.playing)
+        # A click on the picture itself plays it.
+        self.app._drag_start(mock.Mock(x=50, y=50))
+        self.app._drag_end(mock.Mock(x=50, y=50))
+        self.assertTrue(self.app.player.playing)
+
+    def test_mute_is_remembered(self):
+        self.add_clip()
+        self.app.toggle_mute()
+        self.assertTrue(self.app.player.muted)
+        self.assertTrue(Settings.load(self.settings_file).muted)
+
+    def test_m_moves_a_playing_video(self):
+        self.add_clip()
+        self.wait(lambda: self.app.player.position() > 0.2)
+        self.press("m")
+        self.assertTrue((self.keep / "clip.mp4").exists())
+        self.assertFalse((self.photos / "clip.mp4").exists())
+        self.assertIsNone(self.app.player)
+        self.press("<Control-z>")
+        self.assertEqual(self.app.gallery.current.name, "clip.mp4")
+        self.assertIsNotNone(self.app.player, "back, and playing again")
+
+    def test_a_video_is_not_converted(self):
+        self.add_clip()
+        self.press("c")
+        self.assertIn("can be moved, but not converted", self.app.status.cget("text"))
+        self.assertTrue((self.photos / "clip.mp4").exists())
+
+    def test_resizing_and_theme_change_keep_the_video(self):
+        self.add_clip()
+        self.root.geometry("700x500")
+        self.root.update()
+        self.app._after_resize()
+        self.app.apply_theme("gtx")
+        self.assertIsNotNone(self.app.player)
+        self.assertTrue(self.app.canvas.find_withtag("controls"))
+        self.wait(lambda: self.app.canvas.find_withtag("frame"))
+
+    def test_a_broken_video_is_explained_and_can_still_be_moved(self):
+        (self.photos / "broken.mp4").write_bytes(b"not really a video")
+        self.app.reload()
+        self.app.jump([p.name for p in self.app.gallery.images].index("broken.mp4"))
+        self.settle()
+        self.assertTrue(self.app.canvas.find_all())
+        self.press("m")
+        self.assertTrue((self.keep / "broken.mp4").exists())
+
+    def test_without_pyav_a_video_says_how_to_play_it(self):
+        (self.photos / "clip.mp4").write_bytes(b"x")
+        with mock.patch.object(app_module.video, "available", return_value=False):
+            picture = app_module.decode(self.photos / "clip.mp4", 100)
+        self.assertTrue(picture.is_video)
+        self.assertIn("pip install av", picture.error)
 
     def test_screenshot(self):
         """Not an assertion: saves what the window looks like when asked to."""

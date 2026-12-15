@@ -1,9 +1,9 @@
 # VortexView
 
-A photo viewer for sorting. Open a folder of photos, point at the folder you
-want photos moved into, and press **M** (or click the button): the photo you're
-looking at moves there and the next one takes its place. **Ctrl+Z** puts it
-back.
+A photo and video viewer for sorting. Open a folder of photos and videos,
+point at the folder you want them moved into, and press **M** (or click the
+button): the photo or video you're looking at moves there and the next one
+takes its place. **Ctrl+Z** puts it back.
 
 Set up to nine destination folders and sort into all of them with the number
 keys — `1` Keepers, `2` Rejects, `3` Print… — without touching the mouse.
@@ -18,14 +18,16 @@ your PC"* the first time: click **More info → Run anyway**.
 **With Python** (3.9 or newer), from the repository folder:
 
 ```
-py -m pip install pillow
+py -m pip install pillow av sounddevice
 py -m vortexview
 ```
 
-or double-click `vortexview\VortexView.pyw`. Add `py -m pip install pillow-heif`
-to open iPhone HEIC photos (the .exe already includes it).
+or double-click `vortexview\VortexView.pyw`. `av` plays videos and
+`sounddevice` gives them sound; without them videos are still listed and can
+be moved. Add `py -m pip install pillow-heif` to open iPhone HEIC photos. (The
+.exe already includes all of these.)
 
-You can also pass a folder or a photo: `py -m vortexview "D:\Camera\2024"`, or
+You can also pass a folder, a photo or a video: `py -m vortexview "D:\Camera\2024"`, or
 set VortexView as the *Open with* program for your photos.
 
 ## Using it
@@ -41,7 +43,7 @@ set VortexView as the *Open with* program for your photos.
 | `M` or `1` | Move the photo to the first folder |
 | `2` … `9` | Move it to folder 2 … 9 |
 | `Ctrl+Z` | Undo the last move (as many times as you like) |
-| `→` `←` / mouse wheel / `Space` `Backspace` | Next / previous photo |
+| `→` `←` / mouse wheel / `Space` `Backspace` | Next / previous photo (on a video, `Space` plays and pauses) |
 | `Page Up` `Page Down` | Jump 10 photos |
 | `Home` `End` | First / last photo |
 | `Ctrl` + mouse wheel / `+` `−` | Zoom in and out (at the mouse pointer with the wheel) |
@@ -49,8 +51,11 @@ set VortexView as the *Open with* program for your photos.
 | `Ctrl+1` / `Ctrl+0` | 100% (actual pixels) / fit to the window |
 | Drag | Move around a zoomed-in photo |
 | `C` / **Convert** | Replace the photo with the same photo in another format (Ctrl+Z puts it back) |
+| `D` / **Newest** | Newest first, by date added |
 | `S` / **Shuffle** | Show the photos in a random order (again for a new one) |
-| `N` / **Name order** | Back to name order, staying on the same photo |
+| `N` / **Name** | Back to name order, staying on the same photo |
+| `Space` or `K`, or click the video | Play / pause a video |
+| `J` / `L`, or click the seek bar | Back / on 10 seconds in a video (or go where you clicked) |
 | `F11` or `⛶` | Full screen (`Esc` to leave) |
 | `F5` | Re-read the folder |
 | `Ctrl+O` / `Ctrl+T` | Open a folder / add a destination folder |
@@ -101,10 +106,50 @@ the JFIF is gone from the folder.
   camera, location) come along. JPEG has no transparency, so see-through areas
   become white.
 
+## Videos
+
+Videos sit in the folder alongside the photos and are sorted the same way:
+**M**, `1`–`9` and **Ctrl+Z** move them and put them back. A video starts
+playing, with its sound, as soon as you're on it, and stops when you move on.
+
+- **Controls** under the video: play/pause, the time, a seek bar (click or drag
+  it), and the sound (**SOUND ON** / **MUTED**; click to switch, and it's
+  remembered). Click the video itself to pause it.
+- The **first frame shows at once**, and the next and previous videos are
+  prepared while you watch, as photos are.
+- **Phone videos are the right way up**, and fill the window (scaled up if
+  needed).
+- A playing video is **let go of before it's moved**, so Windows never says
+  it's in use. **Convert** is for photos only.
+- A video that can't be played (damaged, or an unusual codec) says why and can
+  still be moved.
+
+Formats: MP4, MOV, M4V, MKV, WebM, AVI, WMV, MPEG, 3GP, MTS/M2TS/TS and FLV,
+with whatever codecs FFmpeg reads (H.264, HEVC, VP9, AV1 and many more).
+
+## Order
+
+The order button at the top shows the order you're in. Click it for the
+choices, or use the keys:
+
+- **Name** (`N`): Explorer's order (`IMG_2` before `IMG_10`), staying on the
+  photo you're on.
+- **Newest** (`D`): newest first, by **date added**, from the newest. That's
+  the date Windows shows as *Date created*: when the file was copied,
+  downloaded or saved into the folder. The order holds still while you sort:
+  a moved file that Ctrl+Z puts back returns to its place, not to the top.
+  Press `F5` to read the folder again and put files that arrived since at the
+  top.
+- **Shuffle** (`S`), below.
+
+Like a shuffle, Newest carries over to the next folder you open and is still
+in force when VortexView reopens.
+
 ## Shuffle
 
-**Shuffle** (or `S`) goes through the folder in a random order, from a random
-photo; press it again for a new order, and **Name order** (or `N`) to go back.
+**Shuffle** (or `S`, or *Shuffle* on the order button) goes through the folder
+in a random order, from a random photo; press `S` again for a new order, and
+`N` (or *Name order*) to go back.
 Only the viewing order changes: files are never renamed. The order holds still
 while you sort (moving a photo never reshuffles the rest, and Ctrl+Z puts it
 back in its place), and VortexView reopens in the same order on the same photo.
@@ -130,24 +175,26 @@ back in its place), and VortexView reopens in the same order on the same photo.
 - **It remembers** your destination folders, window size, and the folder and
   photo you were on — next time it opens right where you stopped.
 - Moves across drives work (copied, then removed from the original drive).
-- Only the photos directly in the folder are listed, in Explorer's order
-  (`IMG_2` before `IMG_10`); other files and subfolders are left alone.
+- Only the photos and videos directly in the folder are listed; other files
+  and subfolders are left alone.
 
-Formats: JPEG, PNG, GIF (first frame), BMP, WebP, TIFF, ICO — plus HEIC, HEIF
-and AVIF with `pillow-heif`.
+Photo formats: JPEG, PNG, GIF (first frame), BMP, WebP, TIFF, ICO — plus HEIC,
+HEIF and AVIF with `pillow-heif`.
 
 Settings live in `%APPDATA%\VortexView\settings.json`.
 
 ## Development
 
 ```
-python -m unittest tests.test_vortexview_library tests.test_vortexview_viewport tests.test_vortexview_convert tests.test_vortexview_app
+python -m unittest tests.test_vortexview_library tests.test_vortexview_viewport tests.test_vortexview_convert tests.test_vortexview_video tests.test_vortexview_app
 ```
 
 `test_vortexview_library` covers scanning, natural order, moving, name
 collisions, undo and settings without any GUI. `test_vortexview_viewport`
 checks the zoom and pan arithmetic (the point under the mouse stays put,
-panning stops at the edges). `test_vortexview_app` opens the
+panning stops at the edges). `test_vortexview_video` makes real clips with
+PyAV and plays them without a screen: in time, paused, seeked, turned the right
+way up, with the sound kept in step with the picture. `test_vortexview_app` opens the
 real window, presses real keys and checks files really moved; on Linux run it
 under `xvfb-run`. The GitHub workflow `.github/workflows/vortexview.yml` runs
 both on Windows and builds `VortexView.exe` with PyInstaller on every push.

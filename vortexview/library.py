@@ -1,4 +1,4 @@
-"""The folder you are looking through, the photo you are on, and moving it.
+"""The folder you are looking through, the photo or video you are on, and moving it.
 
 No GUI in here, so all of it can be tested without a screen.
 """
@@ -23,7 +23,18 @@ BASE_EXTENSIONS = {
 }
 # Pillow reads these only with the pillow-heif plugin installed.
 HEIF_EXTENSIONS = {".heic", ".heif", ".avif"}
+# Listed (and moved) whether or not PyAV is there to play them.
+VIDEO_EXTENSIONS = {
+    ".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".mpg", ".mpeg",
+    ".3gp", ".mts", ".m2ts", ".ts", ".flv",
+}
 MAX_TARGETS = 9
+
+# The orders the folder can be gone through in.
+ORDER_NAME = "name"
+ORDER_ADDED = "added"  # newest first
+ORDER_SHUFFLE = "shuffle"
+ORDERS = (ORDER_NAME, ORDER_ADDED, ORDER_SHUFFLE)
 
 
 def heif_supported() -> bool:
@@ -32,6 +43,31 @@ def heif_supported() -> bool:
 
 def image_extensions() -> set[str]:
     return BASE_EXTENSIONS | HEIF_EXTENSIONS if heif_supported() else set(BASE_EXTENSIONS)
+
+
+def media_extensions() -> set[str]:
+    """Everything VortexView lists: photos and videos."""
+    return image_extensions() | VIDEO_EXTENSIONS
+
+
+def is_video(path: Path) -> bool:
+    return path.suffix.lower() in VIDEO_EXTENSIONS
+
+
+def added_time(path: Path) -> float:
+    """When the file arrived in its folder, as far as the file system says.
+
+    On Windows (and macOS) that is the file's creation time, Explorer's *Date
+    created*: when it was copied, downloaded or saved there. Linux keeps no
+    creation time Python can read, so it is the last time the file was
+    renamed, moved or changed (st_ctime), which moving a file in also sets.
+    """
+    try:
+        info = path.stat()
+    except OSError:
+        return 0.0
+    birth = getattr(info, "st_birthtime", None)
+    return float(birth) if birth is not None else float(info.st_ctime)
 
 
 def natural_key(name: str) -> list:
@@ -52,8 +88,8 @@ def is_hidden(path: Path) -> bool:
 
 
 def scan(folder: Path, extensions: set[str] | None = None) -> list[Path]:
-    """The photos directly inside [folder], in natural name order."""
-    wanted = extensions if extensions is not None else image_extensions()
+    """The photos and videos directly inside [folder], in natural name order."""
+    wanted = extensions if extensions is not None else media_extensions()
     try:
         entries = list(folder.iterdir())
     except OSError as exc:
@@ -105,6 +141,9 @@ class Move:
     source: Path
     destination: Path
     index: int
+    # When the file had arrived in the folder it left, so that in date-added
+    # order Undo puts it back where it was rather than at the top.
+    added: float | None = None
 
     @property
     def renamed(self) -> bool:
@@ -123,27 +162,55 @@ class Conversion:
     result: Path
     stash: Path | None
     index: int
+    added: float | None = None
 
 
 Change = Union[Move, Conversion]
 
 
 class Gallery:
-    """A folder of photos and where you are in it."""
+    """A folder of photos and videos, and where you are in it.
+
+    [images] holds both: a video is listed, moved and undone like a photo.
+    """
 
     def __init__(self) -> None:
         self.folder: Path | None = None
         self.images: list[Path] = []
         self.index = 0
         self.history: list[Change] = []
-        # None for name order; otherwise the seed of the shuffle in force.
-        # It carries over to the next folder opened.
+        # The seed of the shuffle in force, or None when not shuffled. Like
+        # the date-added order, it carries over to the next folder opened.
         self.shuffle_seed: int | None = None
+        self.by_added = False
+        # Each file's date added, read once per scan so the order holds still
+        # while you sort: a file keeps its place even if moving it out and
+        # back would give it a new date on disk.
+        self._added: dict[Path, float] = {}
+
+    @property
+    def order(self) -> str:
+        if self.shuffle_seed is not None:
+            return ORDER_SHUFFLE
+        return ORDER_ADDED if self.by_added else ORDER_NAME
+
+    def added(self, path: Path) -> float:
+        when = self._added.get(path)
+        if when is None:
+            when = self._added[path] = added_time(path)
+        return when
 
     def _key(self, path: Path):
-        if self.shuffle_seed is None:
-            return natural_key(path.name)
-        return (shuffle_key(self.shuffle_seed, path.name), natural_key(path.name))
+        if self.shuffle_seed is not None:
+            return (shuffle_key(self.shuffle_seed, path.name), natural_key(path.name))
+        if self.by_added:
+            # Newest first; files that arrived together stay in name order.
+            return (-self.added(path), natural_key(path.name))
+        return natural_key(path.name)
+
+    def _sorted(self, paths: list[Path]) -> list[Path]:
+        self._added = {}
+        return sorted(paths, key=self._key)
 
     # -- order --------------------------------------------------------------
 
@@ -151,6 +218,7 @@ class Gallery:
         """Shows the photos in a new random order, from the top of it. Files
         are never renamed: only the viewing order changes."""
         self.shuffle_seed = seed if seed is not None else random.getrandbits(63)
+        self.by_added = False
         self.images.sort(key=self._key)
         self.index = 0
         return self.shuffle_seed
@@ -159,9 +227,27 @@ class Gallery:
         """Back to name order, staying on the photo you're looking at."""
         current = self.current
         self.shuffle_seed = None
+        self.by_added = False
         self.images.sort(key=self._key)
         if current is not None:
             self.index = self.images.index(current)
+
+    def sort_by_added(self) -> None:
+        """Newest first, by the date each file arrived in the folder, from the
+        newest. Files are never renamed: only the viewing order changes."""
+        self.shuffle_seed = None
+        self.by_added = True
+        self.images = self._sorted(self.images)
+        self.index = 0
+
+    def set_order(self, order: str, seed: int | None = None) -> None:
+        """Sets the order without re-sorting: for before a folder is opened."""
+        self.by_added = order == ORDER_ADDED
+        self.shuffle_seed = (seed if seed is not None else random.getrandbits(63)) if order == ORDER_SHUFFLE else None
+
+    @property
+    def video_count(self) -> int:
+        return sum(1 for image in self.images if is_video(image))
 
     # -- opening ------------------------------------------------------------
 
@@ -174,7 +260,7 @@ class Gallery:
             folder, start = path, None
         else:
             raise MoveError(f"{path} doesn't exist")
-        images = sorted(scan(folder), key=self._key)
+        images = self._sorted(scan(folder))
         self.folder = folder
         self.images = images
         self.index = 0
@@ -189,7 +275,7 @@ class Gallery:
         if self.folder is None:
             return
         current = self.current
-        self.images = sorted(scan(self.folder), key=self._key)
+        self.images = self._sorted(scan(self.folder))
         if current is not None and current in self.images:
             self.index = self.images.index(current)
         else:
@@ -236,6 +322,7 @@ class Gallery:
             raise MoveError(f"{current.name} is already in {target.name}")
 
         destination = unique_destination(target, current.name)
+        added = self.added(current)  # read before it goes
         try:
             # shutil.move renames on the same drive and copies across drives.
             shutil.move(str(current), str(destination))
@@ -246,7 +333,7 @@ class Gallery:
         except OSError as exc:
             raise MoveError(f"Couldn't move {current.name}: {exc.strerror or exc}") from exc
 
-        record = Move(current, destination, self.index)
+        record = Move(current, destination, self.index, added)
         self.history.append(record)
         del self.images[self.index]
         if self.index >= len(self.images):
@@ -274,6 +361,7 @@ class Gallery:
         if current.suffix.lower() == suffix.lower():
             raise MoveError(f"{current.name} is already a {suffix} file")
         result = unique_destination(current.parent, current.stem + suffix)
+        added = self.added(current)
         if encode is None:
             try:
                 current.rename(result)
@@ -308,9 +396,10 @@ class Gallery:
                     ) from exc
                 raise MoveError(f"Couldn't replace {current.name}: {exc.strerror or exc}") from exc
 
-        record = Conversion(current, result, stash, self.index)
+        record = Conversion(current, result, stash, self.index, added)
         self.history.append(record)
         del self.images[self.index]
+        self._added[result] = added  # the same photo: it keeps its place
         self._insert(result)
         return record
 
@@ -342,8 +431,15 @@ class Gallery:
         if last.result in self.images:
             self.images.remove(last.result)
         if self.folder is not None and same_folder(back.parent, self.folder):
+            self._remember_added(back, last.added)
             self._insert(back)
         return Conversion(last.result, back, None, last.index)
+
+    def _remember_added(self, path: Path, added: float | None) -> None:
+        if added is not None:
+            self._added[path] = added
+        else:
+            self._added.pop(path, None)
 
     # -- undo -----------------------------------------------------------------
 
@@ -368,6 +464,7 @@ class Gallery:
 
         if self.folder is not None and same_folder(back.parent, self.folder):
             # Where it belongs in the order now, which may not be the order it left.
+            self._remember_added(back, last.added)
             self._insert(back)
         return Move(last.destination, back, last.index)
 
@@ -394,6 +491,9 @@ class Settings:
     geometry: str = ""
     theme: str = "vortex"
     shuffle_seed: int | None = None
+    # "name", "added" (newest first) or "shuffle" (with shuffle_seed).
+    order: str = ORDER_NAME
+    muted: bool = False
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":
@@ -408,6 +508,14 @@ class Settings:
         seed = data.get("shuffle_seed")
         if not isinstance(seed, int) or isinstance(seed, bool):
             seed = None
+        order = data.get("order")
+        if order not in ORDERS:
+            # Settings from before date-added order: a seed meant shuffled.
+            order = ORDER_SHUFFLE if seed is not None else ORDER_NAME
+        if order == ORDER_SHUFFLE and seed is None:
+            order = ORDER_NAME
+        if order != ORDER_SHUFFLE:
+            seed = None
         return cls(
             last_folder=str(data.get("last_folder", "")),
             last_image=str(data.get("last_image", "")),
@@ -415,6 +523,8 @@ class Settings:
             geometry=str(data.get("geometry", "")),
             theme=str(data.get("theme", "vortex")) or "vortex",
             shuffle_seed=seed,
+            order=order,
+            muted=data.get("muted") is True,
         )
 
     def save(self, path: Path | None = None) -> None:
