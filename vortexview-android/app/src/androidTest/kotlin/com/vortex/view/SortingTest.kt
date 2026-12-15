@@ -296,7 +296,7 @@ class SortingTest {
         compose.onNodeWithText("Newest first (date added)").performClick()
         waitFor("newest first") { vm.state.newest && vm.state.current?.name == "VID_4.mp4" }
         assertEquals(listOf("VID_4.mp4", "IMG_3.jpg", "IMG_2.jpg", "IMG_1.jpg"), vm.state.photos.map { it.name })
-        compose.onNodeWithText("NEWEST FIRST").assertIsDisplayed()
+        compose.onNodeWithText("NEWEST").assertIsDisplayed()
 
         // It plays by itself, under its own controls.
         compose.onNodeWithTag("video-bar").assertIsDisplayed()

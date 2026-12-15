@@ -113,7 +113,7 @@ cameras) and AV1. Also listed: MOV, M4V, AVI, TS/MTS/M2TS, MPEG, WMV, FLV.
 ## Newest first
 
 ⋮ → **Newest first (date added)** puts the newest photos and videos at the top,
-and starts you there. The badge at the top says *newest first* while it's on;
+and starts you there. The badge at the top says *newest* while it's on;
 ⋮ → **Back to name order** (or *Name order* on the message) goes back.
 
 "Newest" is each file's date as the phone keeps it: when the photo or video was

@@ -458,7 +458,7 @@ private fun TopBar(
                         }
                         if (state.newest) {
                             Spacer(Modifier.width(6.dp))
-                            VBadge("newest first", v.accent)
+                            VBadge("newest", v.accent)
                         }
                     }
                     val details = buildList {
