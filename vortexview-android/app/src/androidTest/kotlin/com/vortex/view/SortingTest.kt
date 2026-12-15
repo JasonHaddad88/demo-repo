@@ -115,6 +115,25 @@ class SortingTest {
         throw AssertionError("timed out waiting for $what")
     }
 
+    /**
+     * Waits until the video has played half a second. Asks the player itself:
+     * the app's own position updates run on Compose's clock, which a test holds.
+     */
+    private fun waitForPlaying() {
+        var seen = ""
+        repeat(150) {
+            compose.waitForIdle()
+            compose.runOnUiThread { vm.playback.refresh() }
+            val playback = vm.playback
+            playback.error?.let { throw AssertionError("the video couldn't play: $it") }
+            seen = "playing=${playback.playing} at ${playback.positionMs} ms of ${playback.durationMs} ms"
+            if (playback.playing && playback.positionMs > 500) return
+            Thread.sleep(100)
+        }
+        save("video-not-playing")
+        throw AssertionError("timed out waiting for the video to play ($seen)")
+    }
+
     private fun save(name: String) {
         compose.waitForIdle()
         val shot = screen()
@@ -282,7 +301,8 @@ class SortingTest {
         // It plays by itself, under its own controls.
         compose.onNodeWithTag("video-bar").assertIsDisplayed()
         compose.onNodeWithText("Move video to", ignoreCase = true).assertIsDisplayed()
-        waitFor("the video to play") { vm.playback.playing && vm.playback.positionMs > 500 }
+        save("9-video-starting")
+        waitForPlaying()
         waitForPhoto("magenta (the video)") { Color.red(it) > 200 && Color.blue(it) > 200 && Color.green(it) < 80 }
         save("9-video-playing")
         compose.onNodeWithContentDescription("Pause").performClick()
@@ -301,6 +321,7 @@ class SortingTest {
         compose.onNodeWithContentDescription("Undo the last move").performClick()
         waitFor("the video back at the top") { vm.state.index == 0 && vm.state.current?.name == "VID_4.mp4" }
         waitFor("the video to play again") { vm.playback.photoId != null }
+        waitForPlaying()
 
         compose.onNodeWithContentDescription("More").performClick()
         compose.onNodeWithText("Back to name order").performClick()
