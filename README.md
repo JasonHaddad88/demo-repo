@@ -71,11 +71,12 @@ Full documentation: [`vortexplorer/README.md`](vortexplorer/README.md).
 
 # VortexView (Windows)
 
-Also in this repository: **VortexView**, a photo viewer for sorting. Open a
-folder of photos, point at the folder you want them moved into, and press **M**:
-the photo you're on moves there and the next one appears. Up to nine
-destination folders on the number keys, Ctrl+Z to undo, a shuffle button, and
-Convert to turn a photo into another format in place (JFIF to PNG, say).
+Also in this repository: **VortexView**, a photo and video viewer for sorting.
+Open a folder of photos and videos, point at the folder you want them moved
+into, and press **M**: the one you're on moves there and the next one appears.
+Videos play in the window, with sound. Up to nine destination folders on the
+number keys, Ctrl+Z to undo, name / newest-first (date added) / shuffled order,
+and Convert to turn a photo into another format in place (JFIF to PNG, say).
 It shares VortexTawla's design and its seven themes.
 
 Download `VortexView.exe` from the
@@ -86,11 +87,12 @@ Full documentation: [`vortexview/README.md`](vortexview/README.md).
 
 # VortexView (Android)
 
-The same photo sorter on your phone. Open a folder of photos, choose the
-folders to move them into, and tap one: the photo you're on moves there and the
-next one slides in. Swipe between photos, pinch or double-tap to zoom, shuffle
-the order with one tap, convert a photo to another format in place, and Undo
-puts a photo back. Same Vortex design and
+The same photo and video sorter on your phone. Open a folder of photos and
+videos, choose the folders to move them into, and tap one: the one you're on
+moves there and the next one slides in. Videos play with their sound. Swipe
+between them, pinch or double-tap to zoom a photo, see the newest first or
+shuffle the order, convert a photo to another format in place, and Undo puts
+it back. Same Vortex design and
 seven themes as VortexTawla.
 
 On your phone, download `VortexView.apk` from the
