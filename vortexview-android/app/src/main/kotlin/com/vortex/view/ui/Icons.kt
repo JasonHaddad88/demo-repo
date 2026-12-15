@@ -122,6 +122,61 @@ object Icons {
         }
     }
 
+    val Play: ImageVector by lazy {
+        icon("Play") {
+            filled {
+                moveTo(7f, 4.5f); lineTo(19.5f, 12f); lineTo(7f, 19.5f); close()
+            }
+        }
+    }
+
+    val Pause: ImageVector by lazy {
+        icon("Pause") {
+            filled {
+                moveTo(6f, 4.5f); lineTo(10f, 4.5f); lineTo(10f, 19.5f); lineTo(6f, 19.5f); close()
+                moveTo(14f, 4.5f); lineTo(18f, 4.5f); lineTo(18f, 19.5f); lineTo(14f, 19.5f); close()
+            }
+        }
+    }
+
+    /** A speaker with its sound coming out. */
+    val Sound: ImageVector by lazy {
+        icon("Sound") {
+            filled {
+                moveTo(3f, 9f); lineTo(7f, 9f); lineTo(12f, 4.5f); lineTo(12f, 19.5f); lineTo(7f, 15f); lineTo(3f, 15f); close()
+            }
+            stroked {
+                moveTo(15.5f, 9f); curveTo(17f, 10.5f, 17f, 13.5f, 15.5f, 15f)
+                moveTo(18.5f, 6f); curveTo(21.5f, 9f, 21.5f, 15f, 18.5f, 18f)
+            }
+        }
+    }
+
+    /** The speaker, crossed out: muted. */
+    val Muted: ImageVector by lazy {
+        icon("Muted") {
+            filled {
+                moveTo(3f, 9f); lineTo(7f, 9f); lineTo(12f, 4.5f); lineTo(12f, 19.5f); lineTo(7f, 15f); lineTo(3f, 15f); close()
+            }
+            stroked {
+                moveTo(15.5f, 9.5f); lineTo(20.5f, 14.5f)
+                moveTo(20.5f, 9.5f); lineTo(15.5f, 14.5f)
+            }
+        }
+    }
+
+    /** A play mark in a frame: a video. */
+    val Video: ImageVector by lazy {
+        icon("Video") {
+            stroked {
+                moveTo(3f, 5f); lineTo(21f, 5f); lineTo(21f, 19f); lineTo(3f, 19f); close()
+            }
+            filled {
+                moveTo(10f, 9f); lineTo(15f, 12f); lineTo(10f, 15f); close()
+            }
+        }
+    }
+
     private fun PathBuilder.dot(x: Float, y: Float) {
         moveTo(x, y - 1.75f)
         arcTo(1.75f, 1.75f, 0f, true, true, x, y + 1.75f)

@@ -5,7 +5,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import android.view.TextureView
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -15,6 +17,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -47,18 +51,21 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.vortex.view.core.Photo
 import com.vortex.view.core.Region
 import com.vortex.view.core.Viewport
 import com.vortex.view.media.Decoded
 import com.vortex.view.media.Detail
 import com.vortex.view.media.PhotoLoader
+import com.vortex.view.media.VideoPlayback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -105,7 +112,8 @@ class ZoomState {
 /**
  * The photo you're on, with its neighbours waiting either side: swipe to go
  * to the next or previous one, pinch or double-tap to zoom, drag to look
- * around a zoomed photo, tap to show or hide the controls.
+ * around a zoomed photo, tap to show or hide the controls. A video shows its
+ * first frame, and the one you're on plays through [playback].
  */
 @Composable
 fun PhotoStage(
@@ -113,6 +121,7 @@ fun PhotoStage(
     index: Int,
     loader: PhotoLoader,
     maxSide: Int,
+    playback: VideoPlayback,
     onStep: (Int) -> Boolean,
     onTap: () -> Unit,
     onLoaded: (Decoded?) -> Unit,
@@ -158,16 +167,16 @@ fun PhotoStage(
         val offset = swipe.value
         if (offset > 0f && previous != null) {
             key(previous.id) {
-                PhotoView(previous, loader, maxSide, null, Modifier.graphicsLayer { translationX = swipe.value - width })
+                PhotoView(previous, loader, maxSide, null, null, Modifier.graphicsLayer { translationX = swipe.value - width })
             }
         }
         if (offset < 0f && next != null) {
             key(next.id) {
-                PhotoView(next, loader, maxSide, null, Modifier.graphicsLayer { translationX = swipe.value + width })
+                PhotoView(next, loader, maxSide, null, null, Modifier.graphicsLayer { translationX = swipe.value + width })
             }
         }
         key(current.id) {
-            PhotoView(current, loader, maxSide, zoom, Modifier.graphicsLayer { translationX = swipe.value }, onLoaded)
+            PhotoView(current, loader, maxSide, zoom, playback, Modifier.graphicsLayer { translationX = swipe.value }, onLoaded)
         }
     }
 }
@@ -257,6 +266,7 @@ private fun PhotoView(
     loader: PhotoLoader,
     maxSide: Int,
     zoom: ZoomState?,
+    playback: VideoPlayback?,
     modifier: Modifier,
     onLoaded: (Decoded?) -> Unit = {},
 ) {
@@ -289,7 +299,7 @@ private fun PhotoView(
                 if (show) CircularProgressIndicator(color = v.accent)
             }
             is Loading.Failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Photos, null, tint = v.muted, modifier = Modifier.size(64.dp))
+                Icon(if (photo.isVideo) Icons.Video else Icons.Photos, null, tint = v.muted, modifier = Modifier.size(64.dp))
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "Can't show ${photo.name}",
@@ -307,7 +317,47 @@ private fun PhotoView(
                     modifier = Modifier.padding(horizontal = 32.dp),
                 )
             }
-            is Loading.Ready -> PhotoCanvas(photo, loaded.decoded, loader, zoom)
+            is Loading.Ready ->
+                if (loaded.decoded.isVideo) {
+                    VideoCanvas(loaded.decoded, playback)
+                } else {
+                    PhotoCanvas(photo, loaded.decoded, loader, zoom)
+                }
+        }
+    }
+}
+
+/**
+ * A video: its first frame, fitted to the screen, and over it (for the one
+ * you're on) the playing picture, which covers the frame once it starts.
+ * Videos don't zoom; a swipe goes past them like a photo.
+ */
+@Composable
+private fun VideoCanvas(decoded: Decoded, playback: VideoPlayback?) {
+    val ratio = if (decoded.width > 0 && decoded.height > 0) {
+        decoded.width.toFloat() / decoded.height
+    } else {
+        decoded.bitmap.width.toFloat() / decoded.bitmap.height.coerceAtLeast(1)
+    }
+    Box(Modifier.fillMaxSize().testTag("video"), contentAlignment = Alignment.Center) {
+        Box(Modifier.aspectRatio(ratio)) {
+            Image(decoded.bitmap, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+            if (playback != null) {
+                val made = remember { arrayOfNulls<TextureView>(1) }
+                AndroidView(
+                    factory = { context ->
+                        // See-through until the first picture arrives, so the frame shows meanwhile.
+                        TextureView(context).apply { isOpaque = false }.also {
+                            made[0] = it
+                            playback.attach(it)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                DisposableEffect(playback) {
+                    onDispose { made[0]?.let(playback::detach) }
+                }
+            }
         }
     }
 }

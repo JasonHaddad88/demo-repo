@@ -79,6 +79,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    // Plays videos, with their sound: Android's own decoders, through ExoPlayer.
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // On-device tests: the real app, driven by touch, on an emulator in CI.

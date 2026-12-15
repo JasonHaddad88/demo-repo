@@ -30,7 +30,7 @@ class FilePlaces : Places {
 
     override fun list(folder: Folder): List<Photo> =
         (file(folder.id).listFiles() ?: throw MoveException("Can't read ${folder.name}"))
-            .filter { it.isFile && Names.isPhoto(it.name) }
+            .filter { it.isFile && Names.isMedia(it.name) }
             .map(::photo)
 
     override fun names(folder: Folder): Set<String> =

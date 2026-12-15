@@ -11,7 +11,7 @@ class FileStorage : Storage {
     override fun list(folder: Folder): List<Photo> {
         val files = File(folder.id).listFiles() ?: throw MoveException("Can't read ${folder.name}")
         return files
-            .filter { it.isFile && Names.isPhoto(it.name) }
+            .filter { it.isFile && Names.isMedia(it.name) }
             .map { Photo(it.absolutePath, it.name, it.length(), it.lastModified()) }
     }
 

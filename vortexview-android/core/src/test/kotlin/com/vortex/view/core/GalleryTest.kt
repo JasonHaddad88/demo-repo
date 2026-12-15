@@ -25,17 +25,48 @@ class GalleryTest {
     private fun names(folder: Folder) = File(folder.id).list()!!.sorted()
 
     @Test
-    fun `lists only photos, in natural order, skipping hidden and trashed files`() {
+    fun `lists only photos and videos, in natural order, skipping hidden and trashed files`() {
         val camera = folder(
             "Camera",
-            "IMG_10.jpg", "IMG_2.JPG", "IMG_1.heic", "notes.txt", ".nomedia",
-            ".trashed-1700000000-IMG_3.jpg", ".pending-1700000000-IMG_4.jpg", "clip.mp4",
+            "IMG_10.jpg", "IMG_2.JPG", "IMG_1.heic", "notes.txt", ".nomedia", "song.mp3",
+            ".trashed-1700000000-IMG_3.jpg", ".pending-1700000000-IMG_4.jpg", "VID_5.mp4",
+            ".trashed-1700000000-VID_6.mp4",
         )
         File(File(camera.id), "Sub.jpg").mkdir() // a folder with a photo-like name
         val gallery = Gallery(storage)
         gallery.open(camera)
-        assertEquals(listOf("IMG_1.heic", "IMG_2.JPG", "IMG_10.jpg"), gallery.photos.map { it.name })
+        assertEquals(listOf("IMG_1.heic", "IMG_2.JPG", "IMG_10.jpg", "VID_5.mp4"), gallery.photos.map { it.name })
         assertEquals("IMG_1.heic", gallery.current?.name)
+        assertTrue(gallery.photos.last().isVideo)
+        assertFalse(gallery.photos.first().isVideo)
+    }
+
+    @Test
+    fun `videos by extension or by type`() {
+        for (name in listOf("a.mp4", "b.MOV", "c.mkv", "d.webm", "e.3gp", "f.avi", "g.m4v", "h.ts")) {
+            assertTrue(Names.isVideo(name), name)
+            assertTrue(Names.isMedia(name), name)
+        }
+        assertFalse(Names.isVideo("a.jpg"))
+        assertFalse(Names.isVideo("a.mp3"))
+        assertFalse(Names.isVideo(".trashed-1-a.mp4"))
+        assertTrue(Names.isVideo("no-extension", "video/mp4"))
+        assertFalse(Names.isVideo("no-extension", "image/jpeg"))
+        assertFalse(Names.isMedia("notes.txt"))
+    }
+
+    @Test
+    fun `a video moves and comes back like a photo`() {
+        val camera = folder("Camera", "IMG_1.jpg", "VID_2.mp4")
+        val keep = folder("Keep")
+        val gallery = Gallery(storage)
+        gallery.open(camera)
+        gallery.go(1)
+        gallery.moveCurrent(keep)
+        assertEquals(listOf("VID_2.mp4"), names(keep))
+        gallery.undo()
+        assertEquals("VID_2.mp4", gallery.current?.name)
+        assertEquals("pixels of VID_2.mp4", File(File(camera.id), "VID_2.mp4").readText())
     }
 
     @Test
@@ -308,5 +339,76 @@ class ShuffleTest {
             seen += gallery.names().indexOf("IMG_1.jpg")
         }
         assertEquals(names.size, seen.size, "IMG_1 should be able to land anywhere")
+    }
+}
+
+class NewestFirstTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private val storage = FileStorage()
+
+    private fun Gallery.names() = photos.map { it.name }
+
+    private fun folder(name: String, vararg files: String): Folder {
+        val dir = File(temp.root, name).apply { mkdirs() }
+        files.forEach { File(dir, it).writeText("pixels of $it") }
+        return storage.folder(dir)
+    }
+
+    private fun dated(vararg files: Pair<String, Long>): Folder {
+        val folder = folder("Dated", *files.map { it.first }.toTypedArray())
+        files.forEach { (name, minutes) -> File(File(folder.id), name).setLastModified(1_700_000_000_000L + minutes * 60_000) }
+        return folder
+    }
+
+    @Test
+    fun `newest first, from the top, with ties in name order`() {
+        val folder = dated("IMG_1.jpg" to 10, "IMG_2.jpg" to 30, "IMG_3.jpg" to 20, "VID_4.mp4" to 40, "IMG_5.jpg" to 20)
+        val gallery = Gallery(storage)
+        gallery.open(folder)
+        gallery.go(3)
+        gallery.sortByNewest()
+        assertEquals(listOf("VID_4.mp4", "IMG_2.jpg", "IMG_3.jpg", "IMG_5.jpg", "IMG_1.jpg"), gallery.names())
+        assertEquals(0, gallery.index)
+        assertEquals(Order.Newest, gallery.order)
+        gallery.go(1)
+        gallery.sortByName()
+        assertEquals("IMG_2.jpg", gallery.current?.name, "name order stays on the photo")
+    }
+
+    @Test
+    fun `newest first carries over to the next folder`() {
+        val gallery = Gallery(storage)
+        gallery.useOrder(Order.Newest)
+        gallery.open(dated("old.jpg" to 1, "new.jpg" to 2))
+        assertEquals(listOf("new.jpg", "old.jpg"), gallery.names())
+    }
+
+    @Test
+    fun `undo puts a photo back in its place even if the move gave it a new date`() {
+        val folder = dated("IMG_1.jpg" to 10, "IMG_2.jpg" to 30, "IMG_3.jpg" to 20)
+        val keep = folder("Keep")
+        val gallery = Gallery(storage).apply { open(folder); sortByNewest() }
+        val before = gallery.names()
+        gallery.go(1)
+        val move = gallery.moveCurrent(keep)
+        assertEquals("IMG_1.jpg", gallery.current?.name)
+        // As a copy onto an SD card would: the file arrives with today's date.
+        File(move.moved.id).setLastModified(1_800_000_000_000L)
+        gallery.undo()
+        assertEquals(before, gallery.names())
+        assertEquals("IMG_3.jpg", gallery.current?.name)
+    }
+
+    @Test
+    fun `a converted photo keeps its place in newest first`() {
+        val folder = dated("IMG_1.jpg" to 10, "IMG_2.jpg" to 30, "IMG_3.jpg" to 20)
+        val gallery = Gallery(storage).apply { open(folder); sortByNewest(); go(1) }
+        gallery.convertCurrent("png", { _, out -> out.write(byteArrayOf(1, 2, 3)) }, temp.newFolder("stash"))
+        assertEquals(listOf("IMG_2.jpg", "IMG_3.png", "IMG_1.jpg"), gallery.names())
+        assertEquals("IMG_3.png", gallery.current?.name)
+        gallery.undo()
+        assertEquals(listOf("IMG_2.jpg", "IMG_3.jpg", "IMG_1.jpg"), gallery.names())
     }
 }

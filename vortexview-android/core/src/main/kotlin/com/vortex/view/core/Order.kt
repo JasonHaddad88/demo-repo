@@ -10,6 +10,15 @@ sealed interface Order {
     }
 
     /**
+     * Newest first, by each file's date: when it was taken, downloaded or
+     * copied into the folder. Files with the same date keep name order.
+     */
+    data object Newest : Order {
+        override val comparator: Comparator<Photo> =
+            compareByDescending<Photo> { it.modified }.thenBy(Names.naturalOrder) { it.name }
+    }
+
+    /**
      * A random order. Each photo's place comes from its name and [seed] alone,
      * so moving photos out never reshuffles the rest, a photo added later
      * lands somewhere random, and the same seed gives the same order again

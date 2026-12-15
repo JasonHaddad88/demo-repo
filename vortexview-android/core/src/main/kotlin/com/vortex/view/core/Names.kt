@@ -4,6 +4,9 @@ object Names {
     private val PHOTO_EXTENSIONS = setOf(
         "jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "webp", "heic", "heif", "avif",
     )
+    private val VIDEO_EXTENSIONS = setOf(
+        "mp4", "m4v", "mov", "3gp", "3g2", "mkv", "webm", "avi", "ts", "mts", "m2ts", "mpg", "mpeg", "wmv", "flv",
+    )
 
     fun extension(name: String): String = name.substringAfterLast('.', "").lowercase()
 
@@ -18,6 +21,17 @@ object Names {
         if (extension in PHOTO_EXTENSIONS) return true
         return extension.isEmpty() && mime != null && mime.startsWith("image/")
     }
+
+    /** Videos, the same way: by name, or by type when the name doesn't say. */
+    fun isVideo(name: String, mime: String? = null): Boolean {
+        if (name.startsWith(".")) return false
+        val extension = extension(name)
+        if (extension in VIDEO_EXTENSIONS) return true
+        return extension.isEmpty() && mime != null && mime.startsWith("video/")
+    }
+
+    /** What VortexView lists: photos and videos. */
+    fun isMedia(name: String, mime: String? = null): Boolean = isPhoto(name, mime) || isVideo(name, mime)
 
     /** Sorts "IMG_2" before "IMG_10", the way file managers do. */
     val naturalOrder: Comparator<String> = Comparator { a, b -> compareNatural(a, b) }

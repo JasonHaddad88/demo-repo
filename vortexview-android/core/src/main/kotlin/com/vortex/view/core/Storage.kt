@@ -6,20 +6,27 @@ package com.vortex.view.core
  */
 data class Folder(val id: String, val name: String)
 
-/** A photo inside a folder. [id] is likewise the storage's own handle. */
+/**
+ * A photo or a video inside a folder: VortexView sorts both the same way.
+ * [id] is likewise the storage's own handle. [modified] is the file's date in
+ * milliseconds, which on a phone is when it was taken, downloaded or copied
+ * there: what "newest first" goes by.
+ */
 data class Photo(
     val id: String,
     val name: String,
     val size: Long = -1,
     val modified: Long = 0,
-)
+) {
+    val isVideo: Boolean get() = Names.isVideo(name)
+}
 
 /** Something a person can fix; the message is shown to them as is. */
 class MoveException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /** Where photos live. Everything the gallery does to files goes through here. */
 interface Storage {
-    /** The photos directly inside [folder], in no particular order. */
+    /** The photos and videos directly inside [folder], in no particular order. */
     fun list(folder: Folder): List<Photo>
 
     /** Every name inside [folder], photo or not, lower-cased: for picking a free name. */

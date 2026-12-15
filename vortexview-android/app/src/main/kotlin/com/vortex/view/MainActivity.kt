@@ -49,6 +49,8 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -79,6 +81,7 @@ import com.vortex.view.core.Folder
 import com.vortex.view.core.Formats
 import com.vortex.view.core.Names
 import com.vortex.view.media.Decoded
+import com.vortex.view.media.VideoPlayback
 import com.vortex.view.ui.ButtonKind
 import com.vortex.view.ui.Icons
 import com.vortex.view.ui.LocalVortex
@@ -107,6 +110,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent { VortexViewRoot(vm) }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        vm.playback.pause() // a video never plays on with the app out of sight
     }
 }
 
@@ -173,6 +181,10 @@ fun VortexViewApp(vm: MainViewModel) {
     var shown by remember { mutableStateOf<Decoded?>(null) }
     val current = state.current
     LaunchedEffect(current?.id) { shown = current?.let { vm.loader.cached(it) } }
+    // The video you're on plays, from the start; anything else stops it.
+    LaunchedEffect(current?.id) {
+        if (current != null && current.isVideo) vm.playback.show(current, vm.muted) else vm.playback.stop()
+    }
 
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
@@ -206,6 +218,7 @@ fun VortexViewApp(vm: MainViewModel) {
                 index = state.index,
                 loader = vm.loader,
                 maxSide = maxSide,
+                playback = vm.playback,
                 onStep = vm::step,
                 onTap = { chrome = !chrome },
                 onLoaded = { shown = it },
@@ -225,6 +238,7 @@ fun VortexViewApp(vm: MainViewModel) {
                     onUndo = vm::undo,
                     onShuffle = vm::shuffle,
                     onNameOrder = vm::sortByName,
+                    onNewest = vm::sortByNewest,
                     onOpen = { openFolder.launch(vm.pickerStart()) },
                     onReload = vm::reload,
                     onTheme = { picking = true },
@@ -237,14 +251,25 @@ fun VortexViewApp(vm: MainViewModel) {
             SnackbarHost(snackbar) { data -> MessageCard(data, error = last?.error == true) }
             if (state.folder != null && current != null) {
                 AnimatedVisibility(visible = chrome, enter = fadeIn(), exit = fadeOut()) {
-                    TargetPanel(
-                        targets = state.targets,
-                        sent = state.sent,
-                        busy = state.busy,
-                        onMove = vm::moveTo,
-                        onChoose = chooseTarget,
-                        onRemove = vm::removeTarget,
-                    )
+                    Column {
+                        if (current.isVideo) {
+                            VideoBar(
+                                playback = vm.playback,
+                                knownLength = shown?.takeIf { it.isVideo }?.durationMs ?: -1,
+                                muted = vm.muted,
+                                onMute = vm::toggleMute,
+                            )
+                        }
+                        TargetPanel(
+                            video = current.isVideo,
+                            targets = state.targets,
+                            sent = state.sent,
+                            busy = state.busy,
+                            onMove = vm::moveTo,
+                            onChoose = chooseTarget,
+                            onRemove = vm::removeTarget,
+                        )
+                    }
                 }
             }
         }
@@ -266,10 +291,10 @@ private fun Welcome(onOpen: () -> Unit, onTheme: () -> Unit) {
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(16.dp),
         ) {
-            SectionHead("Sort your photos", Modifier.padding(start = 4.dp, top = 8.dp, bottom = 14.dp))
+            SectionHead("Sort your photos and videos", Modifier.padding(start = 4.dp, top = 8.dp, bottom = 14.dp))
             VortexCard(Modifier.fillMaxWidth()) {
                 Text(
-                    "Go through a folder of photos and move each one where it belongs, with one tap.",
+                    "Go through a folder of photos and videos and move each one where it belongs, with one tap.",
                     color = v.text,
                     fontSize = 18.sp,
                     lineHeight = 26.sp,
@@ -278,8 +303,8 @@ private fun Welcome(onOpen: () -> Unit, onTheme: () -> Unit) {
                 val steps = listOf(
                     "Open a folder",
                     "Choose the folders they go into",
-                    "Tap a folder to move the photo there",
-                    "Swipe to skip; shuffle to mix them up",
+                    "Tap a folder to move the photo or video there",
+                    "Swipe to skip; see the newest first, or shuffle",
                 )
                 steps.forEachIndexed { i, step -> StepRow(i + 1, step, first = i == 0) }
                 Spacer(Modifier.height(22.dp))
@@ -360,7 +385,7 @@ private fun Finished(folder: Folder?, canUndo: Boolean, onUndo: () -> Unit, onOp
             SectionHead(if (canUndo) "All done" else "No photos here")
             Spacer(Modifier.height(10.dp))
             Text(
-                if (canUndo) "No photos left in ${folder?.name.orEmpty()}." else "${folder?.name.orEmpty()} has no photos in it.",
+                if (canUndo) "Nothing left in ${folder?.name.orEmpty()}." else "${folder?.name.orEmpty()} has no photos or videos in it.",
                 color = v.text,
                 fontSize = 17.sp,
             )
@@ -390,6 +415,7 @@ private fun TopBar(
     onUndo: () -> Unit,
     onShuffle: () -> Unit,
     onNameOrder: () -> Unit,
+    onNewest: () -> Unit,
     onOpen: () -> Unit,
     onReload: () -> Unit,
     onTheme: () -> Unit,
@@ -430,9 +456,15 @@ private fun TopBar(
                             Spacer(Modifier.width(6.dp))
                             VBadge("shuffled", v.accent)
                         }
+                        if (state.newest) {
+                            Spacer(Modifier.width(6.dp))
+                            VBadge("newest first", v.accent)
+                        }
                     }
                     val details = buildList {
+                        if (current != null && current.isVideo) add("video")
                         if (shown != null) add("${shown.width} × ${shown.height}")
+                        if (shown != null && shown.isVideo && shown.durationMs >= 0) add(clock(shown.durationMs))
                         if (current != null && current.size >= 0) add(humanSize(current.size))
                     }
                     if (details.isNotEmpty()) {
@@ -454,19 +486,28 @@ private fun TopBar(
                 enabled = state.photos.size > 1,
                 lit = state.shuffled,
             )
-            VortexIconButton(Icons.Convert, "Convert to another format", onClick = onConvert, enabled = current != null)
+            VortexIconButton(
+                Icons.Convert,
+                "Convert to another format",
+                onClick = onConvert,
+                enabled = current != null && !current.isVideo,
+            )
             VortexIconButton(Icons.Undo, "Undo the last move", onClick = onUndo, enabled = state.canUndo)
             Box {
                 VortexIconButton(Icons.More, "More", onClick = { menu = true })
                 VortexMenu(expanded = menu, onDismiss = { menu = false }) {
                     MenuItem("Open another folder…") { menu = false; onOpen() }
                     MenuItem("Read the folder again") { menu = false; onReload() }
-                    if (state.shuffled) {
+                    if (!state.newest) {
+                        MenuItem("Newest first (date added)") { menu = false; onNewest() }
+                    }
+                    if (state.shuffled || state.newest) {
                         MenuItem("Back to name order") { menu = false; onNameOrder() }
-                    } else {
+                    }
+                    if (!state.shuffled) {
                         MenuItem("Shuffle the order") { menu = false; onShuffle() }
                     }
-                    if (current != null) MenuItem("Convert to another format…") { menu = false; onConvert() }
+                    if (current != null && !current.isVideo) MenuItem("Convert to another format…") { menu = false; onConvert() }
                     MenuItem("Theme: ${v.name}…") { menu = false; onTheme() }
                 }
             }
@@ -524,6 +565,7 @@ private fun MenuItem(text: String, onClick: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TargetPanel(
+    video: Boolean,
     targets: List<Folder>,
     sent: Map<String, Int>,
     busy: Boolean,
@@ -555,7 +597,7 @@ private fun TargetPanel(
             )
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
-                SectionHead("Move photo to", Modifier.weight(1f))
+                SectionHead(if (video) "Move video to" else "Move photo to", Modifier.weight(1f))
                 if (targets.size < MAX_TARGETS) {
                     VortexButton("Add folder", onClick = { onChoose(null) }, icon = Icons.Add)
                 }
@@ -604,11 +646,91 @@ private fun TargetButton(
             trailing = if (count > 0) ({ VBadge("$count", if (first) v.accent else v.accent2) }) else null,
         )
         VortexMenu(expanded = menu, onDismiss = { menu = false }) {
-            MenuItem("Move photo here") { menu = false; onMove() }
+            MenuItem("Move it here") { menu = false; onMove() }
             MenuItem("Change folder…") { menu = false; onChange() }
             MenuItem("Remove from the list") { menu = false; onRemove() }
         }
     }
+}
+
+/**
+ * Under a video: play and pause, where you are in it, a bar to drag to any
+ * moment, and the sound on or off (remembered).
+ */
+@Composable
+private fun VideoBar(playback: VideoPlayback, knownLength: Long, muted: Boolean, onMute: () -> Unit) {
+    val v = LocalVortex.current
+    LaunchedEffect(playback.playing) {
+        while (playback.playing) {
+            playback.refresh()
+            delay(200)
+        }
+        playback.refresh()
+    }
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val length = if (playback.durationMs > 0) playback.durationMs else knownLength.coerceAtLeast(0)
+    val at = dragging?.let { (it * length).toLong() } ?: playback.positionMs
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(v.bg)
+            .background(v.surface2)
+            .padding(start = 8.dp, end = 8.dp, top = 4.dp)
+            .testTag("video-bar"),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            VortexIconButton(
+                if (playback.playing) Icons.Pause else Icons.Play,
+                if (playback.playing) "Pause" else "Play",
+                onClick = playback::toggle,
+                lit = playback.playing,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "${clock(at)} / ${if (length > 0) clock(length) else "–:––"}",
+                color = v.text,
+                fontFamily = MonoFont,
+                fontSize = 12.sp,
+            )
+            Slider(
+                value = if (length > 0) (at.toFloat() / length).coerceIn(0f, 1f) else 0f,
+                onValueChange = { dragging = it },
+                onValueChangeFinished = {
+                    dragging?.let { playback.seekTo((it * length).toLong()) }
+                    dragging = null
+                },
+                enabled = length > 0,
+                colors = SliderDefaults.colors(
+                    thumbColor = v.accent2,
+                    activeTrackColor = v.accent,
+                    inactiveTrackColor = v.borderStrong,
+                ),
+                modifier = Modifier.weight(1f).padding(horizontal = 10.dp).testTag("video-seek"),
+            )
+            VortexIconButton(
+                if (muted) Icons.Muted else Icons.Sound,
+                if (muted) "Sound off: tap for sound" else "Sound on: tap to mute",
+                onClick = onMute,
+            )
+        }
+        playback.error?.let { reason ->
+            Text(
+                "Can't play this video ($reason). You can still move it.",
+                color = v.danger,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+            )
+        }
+    }
+}
+
+/** 1:05, or 1:02:05 for an hour or more. */
+private fun clock(ms: Long): String {
+    val seconds = (ms / 1000).coerceAtLeast(0)
+    val hours = seconds / 3600
+    val minutes = seconds % 3600 / 60
+    val secs = seconds % 60
+    return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, secs) else "%d:%02d".format(minutes, secs)
 }
 
 /**

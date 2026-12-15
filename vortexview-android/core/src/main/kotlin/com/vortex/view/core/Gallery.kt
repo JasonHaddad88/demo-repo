@@ -56,6 +56,13 @@ class Gallery(private val storage: Storage) {
         index = 0
     }
 
+    /** Newest first, from the newest. Files are never renamed: only the viewing order changes. */
+    fun sortByNewest() {
+        order = Order.Newest
+        list.sortWith(order.comparator)
+        index = 0
+    }
+
     /** Back to name order, staying on the photo you're looking at. */
     fun sortByName() {
         val currentName = current?.name
@@ -168,7 +175,7 @@ class Gallery(private val storage: Storage) {
         }
         history += record
         list.removeAt(index)
-        insert(record.result)
+        insert(record.result.copy(modified = photo.modified))
         return record
     }
 
@@ -201,7 +208,7 @@ class Gallery(private val storage: Storage) {
         history.removeAt(history.size - 1)
         list.removeAll { it.id == last.result.id }
         val open = folder
-        if (open != null && storage.sameFolder(open, last.folder)) insert(back)
+        if (open != null && storage.sameFolder(open, last.folder)) insert(back.copy(modified = last.original.modified))
         return Conversion(last.result, back, last.folder, null, last.index)
     }
 
@@ -223,8 +230,10 @@ class Gallery(private val storage: Storage) {
         history.removeAt(history.size - 1)
 
         val open = folder
-        // Where it belongs in the order now, which may not be the order it left.
-        if (open != null && storage.sameFolder(open, last.from)) insert(back)
+        // Where it belongs in the order now, which may not be the order it left. It keeps
+        // the date it had, so newest-first puts it back in its place even when the move
+        // back (a copy, between storages) gave the file a new one.
+        if (open != null && storage.sameFolder(open, last.from)) insert(back.copy(modified = last.photo.modified))
         return Move(last.moved, last.to, last.from, back, last.index)
     }
 

@@ -23,6 +23,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.services.storage.TestStorage
 import com.vortex.view.data.Prefs
 import com.vortex.view.ui.Themes
@@ -68,6 +69,7 @@ class SortingTest {
 
     @After
     fun tearDown() {
+        compose.runOnUiThread { vm.playback.release() }
         vm.loader.close()
     }
 
@@ -253,5 +255,56 @@ class SortingTest {
         }
         val shown = centre()
         assertTrue("a photo should still fill the middle", isRed(shown) || isGreen(shown) || isBlue(shown))
+    }
+
+    @Test
+    fun videosPlayAndNewestComesFirst() {
+        // A real clip, three seconds of magenta with a tone (H.264 and AAC), and the newest file.
+        val clip = File(camera, "VID_4.mp4")
+        InstrumentationRegistry.getInstrumentation().context.assets.open("clip.mp4").use { input ->
+            clip.outputStream().use { input.copyTo(it) }
+        }
+        listOf("IMG_1.jpg", "IMG_2.jpg", "IMG_3.jpg", "VID_4.mp4").forEachIndexed { i, name ->
+            File(camera, name).setLastModified(1_700_000_000_000L + i * 60_000L)
+        }
+        vm.openFolder(Uri.fromFile(camera))
+        waitFor("the folder to open") { vm.state.photos.size == 4 }
+        vm.setTarget(Uri.fromFile(keepers), null)
+        waitFor("the Keepers button") { vm.state.targets.size == 1 }
+
+        // Newest first, from the menu: the video, added last, comes first.
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Newest first (date added)").performClick()
+        waitFor("newest first") { vm.state.newest && vm.state.current?.name == "VID_4.mp4" }
+        assertEquals(listOf("VID_4.mp4", "IMG_3.jpg", "IMG_2.jpg", "IMG_1.jpg"), vm.state.photos.map { it.name })
+        compose.onNodeWithText("NEWEST FIRST").assertIsDisplayed()
+
+        // It plays by itself, under its own controls.
+        compose.onNodeWithTag("video-bar").assertIsDisplayed()
+        compose.onNodeWithText("Move video to", ignoreCase = true).assertIsDisplayed()
+        waitFor("the video to play") { vm.playback.playing && vm.playback.positionMs > 500 }
+        waitForPhoto("magenta (the video)") { Color.red(it) > 200 && Color.blue(it) > 200 && Color.green(it) < 80 }
+        save("9-video-playing")
+        compose.onNodeWithContentDescription("Pause").performClick()
+        waitFor("the video to pause") { !vm.playback.playing }
+        compose.onNodeWithContentDescription("Sound on: tap to mute").performClick()
+        waitFor("mute") { vm.muted && vm.playback.muted }
+
+        // Moved like a photo: the next newest takes its place, and the video stops.
+        compose.onNodeWithText("Keepers", ignoreCase = true).performClick()
+        waitFor("the video to be moved") { File(keepers, "VID_4.mp4").exists() }
+        waitFor("the next newest photo") { vm.state.current?.name == "IMG_3.jpg" }
+        waitForPhoto("blue (IMG_3)", ::isBlue)
+        waitFor("the video to stop") { vm.playback.photoId == null }
+
+        // Undo brings it back to the top, playing again.
+        compose.onNodeWithContentDescription("Undo the last move").performClick()
+        waitFor("the video back at the top") { vm.state.index == 0 && vm.state.current?.name == "VID_4.mp4" }
+        waitFor("the video to play again") { vm.playback.photoId != null }
+
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Back to name order").performClick()
+        waitFor("name order") { !vm.state.newest }
+        assertEquals(listOf("IMG_1.jpg", "IMG_2.jpg", "IMG_3.jpg", "VID_4.mp4"), vm.state.photos.map { it.name })
     }
 }

@@ -7,6 +7,7 @@ import android.graphics.BitmapRegionDecoder
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Rect
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.util.LruCache
@@ -30,8 +31,17 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/** A photo decoded at screen size; [width] and [height] are the original's, upright. */
-class Decoded(val bitmap: ImageBitmap, val width: Int, val height: Int)
+/**
+ * A photo decoded at screen size; [width] and [height] are the original's, upright.
+ * For a video, its first frame, with the video's upright size and [durationMs].
+ */
+class Decoded(
+    val bitmap: ImageBitmap,
+    val width: Int,
+    val height: Int,
+    val isVideo: Boolean = false,
+    val durationMs: Long = -1,
+)
 
 /** Part of a photo at more detail than [Decoded] has, for zooming in. */
 class Detail(val bitmap: ImageBitmap, val region: Region, val sample: Int)
@@ -43,7 +53,8 @@ class Detail(val bitmap: ImageBitmap, val region: Region, val sample: Int)
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PhotoLoader(context: Context) {
-    private val resolver = context.applicationContext.contentResolver
+    private val context = context.applicationContext
+    private val resolver = this.context.contentResolver
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
     private val regionThread = Dispatchers.IO.limitedParallelism(1)
     private val cache = object : LruCache<String, Decoded>(cacheBudget()) {
@@ -73,7 +84,9 @@ class PhotoLoader(context: Context) {
         val job = running.computeIfAbsent(photo.id) {
             scope.async(start = CoroutineStart.LAZY) {
                 try {
-                    decode(Uri.parse(photo.id), maxSide).also { cache.put(photo.id, it) }
+                    val uri = Uri.parse(photo.id)
+                    val decoded = if (photo.isVideo) decodeVideo(uri, maxSide) else decode(uri, maxSide)
+                    decoded.also { cache.put(photo.id, it) }
                 } finally {
                     running.remove(photo.id)
                 }
@@ -127,6 +140,55 @@ class PhotoLoader(context: Context) {
         val height = if (sideways) bounds.outWidth else bounds.outHeight
         upright.setHasMipMap(true)
         return Decoded(upright.asImageBitmap(), width, height)
+    }
+
+    /** A video's first frame, upright, at most [maxSide] a side. */
+    private fun decodeVideo(uri: Uri, maxSide: Int): Decoded {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            fun number(key: Int) = retriever.extractMetadata(key)?.toLongOrNull()
+            val rotation = (number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) ?: 0L).toInt()
+            val storedW = (number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH) ?: 0L).toInt()
+            val storedH = (number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT) ?: 0L).toInt()
+            val duration = number(MediaMetadataRetriever.METADATA_KEY_DURATION) ?: -1L
+            val sideways = rotation % 180 != 0
+            var width = if (sideways) storedH else storedW
+            var height = if (sideways) storedW else storedH
+            val scaled: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, maxSide, maxSide)
+            } else {
+                null
+            }
+            val frame: Bitmap = scaled
+                ?: retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: throw IllegalArgumentException("not a video this phone can show")
+            // Android turns the frame the right way up; if it hasn't, turn it here.
+            val upright = if (width > 0 && height > 0 && width != height && (frame.width > frame.height) != (width > height)) {
+                turn(frame, rotation)
+            } else {
+                frame
+            }
+            if (width <= 0 || height <= 0) {
+                width = upright.width
+                height = upright.height
+            }
+            val longest = maxOf(upright.width, upright.height)
+            val shown = if (longest > maxSide) {
+                val scale = maxSide.toDouble() / longest
+                Bitmap.createScaledBitmap(
+                    upright,
+                    (upright.width * scale).roundToInt().coerceAtLeast(1),
+                    (upright.height * scale).roundToInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                upright
+            }
+            return Decoded(shown.asImageBitmap(), width, height, isVideo = true, durationMs = duration)
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     // -- zoomed-in detail ---------------------------------------------------

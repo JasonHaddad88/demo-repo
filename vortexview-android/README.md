@@ -1,10 +1,10 @@
 # VortexView for Android
 
-A photo viewer for sorting, on your phone: the Android version of
-[VortexView for Windows](../vortexview/README.md). Open a folder of photos,
-choose the folders you want photos moved into, and **tap one**. The photo you're
-looking at moves there and the next one slides into its place. **Undo** puts it
-back.
+A photo and video viewer for sorting, on your phone: the Android version of
+[VortexView for Windows](../vortexview/README.md). Open a folder of photos and
+videos, choose the folders you want them moved into, and **tap one**. The photo
+or video you're looking at moves there and the next one slides into its place.
+**Undo** puts it back.
 
 Set up to nine destination folders (*Keepers*, *Rejects*, *Print*…) and sort a
 whole camera roll with one thumb.
@@ -39,12 +39,15 @@ are separate apps.
 | Pinch, or double-tap | Zoom in where your fingers are; double-tap again to fit |
 | Drag (when zoomed) | Look around the photo |
 | Back (when zoomed) | Back to the whole photo |
+| ⋮ → *Newest first (date added)* | The newest photos and videos first |
 | **Shuffle** (⤮, top) | Show the photos in a random order; tap again for a new one |
+| ▶ / ❚❚ under a video | Play or pause it; drag the bar to go anywhere in it |
+| 🔊 under a video | Sound on or off (remembered) |
 | **Convert** (⇄, top) | Replace the photo with the same photo as JPEG, PNG or WebP; Undo puts it back |
 | Tap the photo | Hide or show the controls (full screen) |
 | 🎨 (top, on the first screen) or ⋮ → *Theme* | Choose one of the seven Vortex themes |
 | Press and hold a folder button | Change that folder, or remove it from the list |
-| ⋮ menu | Open another folder, read the folder again, or go back to name order |
+| ⋮ menu | Open another folder, read the folder again, newest first, or back to name order |
 
 ## Looks
 
@@ -87,6 +90,43 @@ the JFIF is gone from the folder.
   camera, location) come along. JPEG has no transparency, so see-through areas
   become white.
 
+## Videos
+
+Videos sit in the folder alongside the photos and are sorted the same way: tap
+a folder button to move one, **Undo** to put it back, swipe to go past it.
+
+- A video **starts playing, with its sound, as soon as you're on it**, and stops
+  when you swipe on. Its first frame shows straight away, and the ones either
+  side are ready before you get there.
+- Under it: **play/pause**, the time, a **bar to drag** to any moment, and the
+  **sound** on or off (remembered). They hide with the other controls when you
+  tap the screen.
+- Phone videos are the right way up and fill the screen. Videos don't zoom.
+- The sound pauses for a call, and a video never plays on once you leave the app.
+- **Convert** is for photos only.
+- A video the phone can't play says why, and can still be moved.
+
+Formats: whatever your phone plays. Every Android phone plays MP4, 3GP, WebM and
+MKV with H.264, VP8 or VP9; most newer ones also HEVC (iPhone and many Android
+cameras) and AV1. Also listed: MOV, M4V, AVI, TS/MTS/M2TS, MPEG, WMV, FLV.
+
+## Newest first
+
+⋮ → **Newest first (date added)** puts the newest photos and videos at the top,
+and starts you there. The badge at the top says *newest first* while it's on;
+⋮ → **Back to name order** (or *Name order* on the message) goes back.
+
+"Newest" is each file's date as the phone keeps it: when the photo or video was
+taken, downloaded, or copied into the folder. (Android's folder picker, which
+lets VortexView work without any permissions, gives no separate "date added".)
+Files with the same date stay in name order.
+
+- The order holds still while you sort: a moved file that **Undo** puts back
+  returns to its place, even when the move back gave it a new date (as copying
+  between internal storage and an SD card does).
+- It's still on when you open another folder, and when you open the app again.
+- ⋮ → *Read the folder again* puts anything that arrived since at the top.
+
 ## Shuffle
 
 Tap **⤮** at the top to go through the folder in a random order, starting from
@@ -126,13 +166,12 @@ same while shuffled, and the order holds still while you sort:
   own folder picker, and nothing else on your phone.
 - **It remembers** your folders and the photo you were on: next time it opens
   right where you stopped.
-- Only photos directly in the folder are listed, in name order (`IMG_2` before
-  `IMG_10`). Videos, other files, subfolders and Android's hidden
-  `.trashed-…` files are left alone.
+- Only photos and videos directly in the folder are listed. Other files,
+  subfolders and Android's hidden `.trashed-…` files are left alone.
 
-Formats: JPEG, PNG, WebP, GIF (first frame), BMP, and HEIC/HEIF (Android 9 and
-newer) and AVIF (Android 12 and newer). A photo the phone can't show can still
-be moved.
+Photo formats: JPEG, PNG, WebP, GIF (first frame), BMP, and HEIC/HEIF (Android 9
+and newer) and AVIF (Android 12 and newer). A photo the phone can't show can
+still be moved.
 
 ## Development
 
@@ -143,10 +182,12 @@ cd vortexview-android
 ```
 
 `:core` is plain Kotlin: the folder and position, moving, never-overwrite
-names, undo, the zoom and pan arithmetic, and mapping a zoomed region onto
-sideways-stored camera pixels. Its tests run on any JVM, with real files.
+names, undo, the orders (name, newest first, shuffled), the zoom and pan
+arithmetic, and mapping a zoomed region onto sideways-stored camera pixels. Its tests run on any JVM, with real files.
 `:app` is the Android app (Jetpack Compose); it moves files through the Storage
-Access Framework (`app/.../data/SafStorage.kt`). The GitHub workflow
+Access Framework (`app/.../data/SafStorage.kt`) and plays videos with Media3
+ExoPlayer (`app/.../media/VideoPlayback.kt`). The on-device test plays a real
+clip (`app/src/androidTest/assets/clip.mp4`) on the emulator. The GitHub workflow
 `.github/workflows/vortexview-android.yml` runs the tests, builds the APK and
 publishes it on every push.
 

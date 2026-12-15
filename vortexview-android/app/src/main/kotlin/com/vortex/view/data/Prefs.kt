@@ -31,6 +31,19 @@ class Prefs(context: Context, name: String = "vortexview") {
             edit.apply()
         }
 
+    /**
+     * "name", "newest" or "shuffle" (with [shuffleSeed]); null in settings from
+     * before newest-first, when the seed alone said whether it was shuffled.
+     */
+    var order: String?
+        get() = prefs.getString("order", null)
+        set(value) = prefs.edit().putString("order", value).apply()
+
+    /** Videos play without sound. */
+    var muted: Boolean
+        get() = prefs.getBoolean("muted", false)
+        set(value) = prefs.edit().putBoolean("muted", value).apply()
+
     /** The Vortex theme's id; null until one is chosen. */
     var theme: String?
         get() = prefs.getString("theme", null)

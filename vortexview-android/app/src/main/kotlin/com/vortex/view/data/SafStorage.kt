@@ -65,7 +65,7 @@ class SafStorage(context: Context) : Places {
             val documentId = cursor.getString(0) ?: return@children
             val name = cursor.getString(1) ?: return@children
             val mime = cursor.getString(2)
-            if (mime == Document.MIME_TYPE_DIR || !Names.isPhoto(name, mime)) return@children
+            if (mime == Document.MIME_TYPE_DIR || !Names.isMedia(name, mime)) return@children
             result += Photo(
                 id = DocumentsContract.buildDocumentUriUsingTree(tree, documentId).toString(),
                 name = name,

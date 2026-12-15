@@ -21,6 +21,7 @@ import com.vortex.view.data.Prefs
 import com.vortex.view.data.SafStorage
 import com.vortex.view.media.Converter
 import com.vortex.view.media.PhotoLoader
+import com.vortex.view.media.VideoPlayback
 import com.vortex.view.ui.Themes
 import com.vortex.view.ui.VortexPalette
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,8 @@ data class UiState(
     val canUndo: Boolean = false,
     val busy: Boolean = false,
     val shuffled: Boolean = false,
+    /** Newest first, by each file's date. */
+    val newest: Boolean = false,
     /** How many photos have gone into each folder this session, by folder id. */
     val sent: Map<String, Int> = emptyMap(),
 ) {
@@ -63,6 +66,19 @@ class MainViewModel @JvmOverloads constructor(
     private val prefs: Prefs = Prefs(app),
 ) : AndroidViewModel(app) {
     val loader = PhotoLoader(app)
+
+    /** Plays the video on screen. Main thread only; the screen drives it. */
+    val playback = VideoPlayback(app)
+
+    /** Videos play without sound; remembered. */
+    var muted by mutableStateOf(prefs.muted)
+        private set
+
+    fun toggleMute() {
+        muted = !muted
+        prefs.muted = muted
+        playback.setMuted(muted)
+    }
     private val converter = Converter(app)
 
     // Originals replaced by a conversion, kept for Undo while the app runs;
@@ -95,7 +111,11 @@ class MainViewModel @JvmOverloads constructor(
         if (folder != null && storage.hasAccess(folder)) {
             background {
                 // Carry on in the same order: a shuffle with the same seed comes out the same.
-                prefs.shuffleSeed?.let { gallery.useOrder(Order.Shuffled(it)) }
+                val seed = prefs.shuffleSeed
+                when {
+                    prefs.order == ORDER_NEWEST -> gallery.useOrder(Order.Newest)
+                    seed != null && prefs.order != ORDER_NAME -> gallery.useOrder(Order.Shuffled(seed))
+                }
                 gallery.open(folder, startAt = prefs.lastPhoto)
             }
         }
@@ -110,7 +130,7 @@ class MainViewModel @JvmOverloads constructor(
         prefs.folder = folder
         prefs.lastPhoto = null
         val count = gallery.photos.size
-        val found = if (count == 0) "No photos in ${folder.name}" else "$count photo${if (count == 1) "" else "s"} in ${folder.name}"
+        val found = if (count == 0) "No photos or videos in ${folder.name}" else "${countText(gallery.photos)} in ${folder.name}"
         say(if (count > 0 && state.targets.isEmpty()) "$found. Now choose a folder to move them into, below." else found)
     }
 
@@ -211,6 +231,7 @@ class MainViewModel @JvmOverloads constructor(
         if (gallery.photos.isEmpty()) return@background
         gallery.shuffle()
         prefs.shuffleSeed = (gallery.order as? Order.Shuffled)?.seed
+        prefs.order = ORDER_SHUFFLE
         val count = gallery.photos.size
         say("Shuffled $count photo${if (count == 1) "" else "s"}. Tap shuffle again for a new order.", action = Action.NAME_ORDER)
     }
@@ -218,7 +239,17 @@ class MainViewModel @JvmOverloads constructor(
     fun sortByName() = background {
         gallery.sortByName()
         prefs.shuffleSeed = null
+        prefs.order = ORDER_NAME
         say("Back to name order")
+    }
+
+    /** Newest first, from the newest: by each file's date. Files are never renamed. */
+    fun sortByNewest() = background {
+        if (gallery.photos.isEmpty()) return@background
+        gallery.sortByNewest()
+        prefs.shuffleSeed = null
+        prefs.order = ORDER_NEWEST
+        say("Newest first, by date added", action = Action.NAME_ORDER)
     }
 
     /**
@@ -268,6 +299,7 @@ class MainViewModel @JvmOverloads constructor(
             canUndo = gallery.canUndo,
             busy = false,
             shuffled = gallery.order is Order.Shuffled,
+            newest = gallery.order is Order.Newest,
         )
         if (current != null) prefs.lastPhoto = current.name
     }
@@ -277,6 +309,24 @@ class MainViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        playback.release()
         loader.close()
     }
+
+    private companion object {
+        const val ORDER_NAME = "name"
+        const val ORDER_NEWEST = "newest"
+        const val ORDER_SHUFFLE = "shuffle"
+    }
+}
+
+/** "12 photos", "12 photos and 3 videos", "1 video". */
+fun countText(photos: List<Photo>): String {
+    val videos = photos.count { it.isVideo }
+    val stills = photos.size - videos
+    val parts = buildList {
+        if (stills > 0 || videos == 0) add("$stills photo${if (stills == 1) "" else "s"}")
+        if (videos > 0) add("$videos video${if (videos == 1) "" else "s"}")
+    }
+    return parts.joinToString(" and ")
 }
