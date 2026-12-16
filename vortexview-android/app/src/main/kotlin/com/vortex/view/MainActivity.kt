@@ -843,9 +843,10 @@ private fun GoToNumber(current: Int, total: Int, onGo: (Int) -> Unit, onDismiss:
     val position = parseNumber(field.text, total)
     val wrong = position == null && field.text.isNotEmpty()
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     val go = { if (position != null) onGo(position) }
     Dialog(onDismissRequest = onDismiss) {
+        // Here, inside the dialog: its window composes after the screen behind it, so only now is the field there to focus.
+        LaunchedEffect(Unit) { focus.requestFocus() }
         VortexCard(
             Modifier.fillMaxWidth().background(v.bg.copy(alpha = 0.92f), RoundedCornerShape(12.dp)),
             padding = PaddingValues(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 12.dp),
