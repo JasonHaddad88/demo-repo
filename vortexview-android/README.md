@@ -36,6 +36,7 @@ are separate apps.
 | Tap a folder button | Move the photo there; the next one takes its place |
 | **Undo** (top) or *Undo* on the message | Put the last moved photo back, as many times as you like |
 | Swipe left / right | Next / previous photo |
+| Tap the number (`007 / 120`), or ⋮ → *Go to number…* | Type a number and go straight to it |
 | Pinch, or double-tap | Zoom in where your fingers are; double-tap again to fit |
 | Drag (when zoomed) | Look around the photo |
 | Back (when zoomed) | Back to the whole photo |
@@ -47,7 +48,7 @@ are separate apps.
 | Tap the photo | Hide or show the controls (full screen) |
 | 🎨 (top, on the first screen) or ⋮ → *Theme* | Choose one of the seven Vortex themes |
 | Press and hold a folder button | Change that folder, or remove it from the list |
-| ⋮ menu | Open another folder, read the folder again, newest or oldest first, or back to name order |
+| ⋮ menu | Open another folder, read the folder again, go to a number, newest or oldest first, or back to name order |
 
 ## Looks
 

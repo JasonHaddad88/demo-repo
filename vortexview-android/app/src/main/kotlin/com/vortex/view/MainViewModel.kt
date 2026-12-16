@@ -264,6 +264,11 @@ class MainViewModel @JvmOverloads constructor(
         say("Oldest first, by date added", action = Action.NAME_ORDER)
     }
 
+    /** Goes straight to [position] in the folder (counted from 0). */
+    fun goTo(position: Int) = background {
+        gallery.goTo(position)
+    }
+
     /**
      * Steps right away, on the calling thread, so a swipe lands without a
      * flicker. False at either end, or while a move is still running.

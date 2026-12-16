@@ -474,6 +474,16 @@ class Gallery:
         return Move(last.destination, back, last.index)
 
 
+def parse_number(text: str, total: int) -> int | None:
+    """The place for a number typed by hand, counted from 1 as on screen
+    ("7", " 007 ", "7 / 120"), or None when it isn't one from 1 to [total]."""
+    text = text.split("/")[0].strip()
+    if not text.isdigit() or not text.isascii():
+        return None
+    number = int(text)
+    return number - 1 if 1 <= number <= total else None
+
+
 # -- settings ---------------------------------------------------------------
 
 

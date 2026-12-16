@@ -17,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -274,6 +276,45 @@ class SortingTest {
         }
         val shown = centre()
         assertTrue("a photo should still fill the middle", isRed(shown) || isGreen(shown) || isBlue(shown))
+    }
+
+    @Test
+    fun goToANumber() {
+        vm.openFolder(Uri.fromFile(camera))
+        waitFor("the folder to open") { vm.state.photos.size == 3 }
+        waitForPhoto("red (IMG_1)", ::isRed)
+
+        // Tap the position, type a number that isn't there, then one that is.
+        compose.onNodeWithTag("position").performClick()
+        compose.onNodeWithTag("go-to-number").assertIsDisplayed().performTextReplacement("4")
+        compose.onNodeWithText("pick from 1 to 3", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Go", ignoreCase = true).performClick()
+        compose.waitForIdle()
+        assertEquals("4 of 3 must go nowhere", 0, vm.state.index)
+        compose.onNodeWithTag("go-to-number").performTextReplacement("3")
+        runCatching {
+            val dialog = compose.onNode(isDialog()).captureToImage().asAndroidBitmap()
+            TestStorage().openOutputFile("vortexview-go-to.png").use { dialog.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        compose.onNodeWithText("Go", ignoreCase = true).performClick()
+        waitFor("photo 3") { vm.state.index == 2 }
+        waitForPhoto("blue (IMG_3)", ::isBlue)
+        save("go-to-3")
+
+        // From the menu, and Go on the keyboard.
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Go to number…").performClick()
+        compose.onNodeWithTag("go-to-number").performTextReplacement("1")
+        compose.onNodeWithTag("go-to-number").performImeAction()
+        waitFor("photo 1") { vm.state.index == 0 }
+        waitForPhoto("red (IMG_1) again", ::isRed)
+
+        // Cancel goes nowhere and leaves nothing open.
+        compose.onNodeWithTag("position").performClick()
+        compose.onNodeWithTag("go-to-number").performTextReplacement("2")
+        compose.onNodeWithText("Cancel", ignoreCase = true).performClick()
+        waitFor("the dialog to close") { compose.onAllNodes(isRoot()).fetchSemanticsNodes().size == 1 }
+        assertEquals(0, vm.state.index)
     }
 
     @Test

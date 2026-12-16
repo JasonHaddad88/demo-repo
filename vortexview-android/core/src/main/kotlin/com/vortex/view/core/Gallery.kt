@@ -246,3 +246,14 @@ class Gallery(private val storage: Storage) {
 
     private fun scan(folder: Folder): List<Photo> = storage.list(folder).sortedWith(order.comparator)
 }
+
+/**
+ * The place for a number typed by hand, counted from 1 as on screen ("7",
+ * " 007 ", "7 / 120"), or null when it isn't one from 1 to [total].
+ */
+fun parseNumber(text: String, total: Int): Int? {
+    val digits = text.substringBefore('/').trim()
+    if (digits.isEmpty() || !digits.all { it in '0'..'9' }) return null
+    val number = digits.toIntOrNull() ?: return null
+    return if (number in 1..total) number - 1 else null
+}

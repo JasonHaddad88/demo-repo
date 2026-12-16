@@ -46,6 +46,7 @@ set VortexView as the *Open with* program for your photos.
 | `→` `←` / mouse wheel / `Space` `Backspace` | Next / previous photo (on a video, `Space` plays and pauses) |
 | `Page Up` `Page Down` | Jump 10 photos |
 | `Home` `End` | First / last photo |
+| `G` / click the number | Go to a number: type it, then `Enter` |
 | `Ctrl` + mouse wheel / `+` `−` | Zoom in and out (at the mouse pointer with the wheel) |
 | Double-click | Switch between fit-to-window and 100% at the point you clicked |
 | `Ctrl+1` / `Ctrl+0` | 100% (actual pixels) / fit to the window |

@@ -435,6 +435,79 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(self.app.order_button.lit)
         self.assertEqual(Settings.load(self.settings_file).order, "name")
 
+    def go_to(self, text):
+        """Presses G, types [text] in the box and presses Enter."""
+        self.press("g")
+        entry = self.app.number_entry
+        entry.focus_force()
+        self.root.update()
+        entry.delete(0, tk.END)
+        for ch in text:
+            entry.event_generate(f"<KeyPress-{ch}>")
+        self.root.update()
+        entry.event_generate("<Return>")
+        self.settle()
+
+    def test_g_goes_to_a_number(self):
+        self.press("g")
+        self.assertTrue(self.app.asking_number)
+        self.assertEqual(self.app.number_entry.get(), "1")
+        self.assertFalse(self.app.position_label.winfo_ismapped())
+        self.go_to("3")
+        self.assertEqual(self.app.gallery.current.name, "IMG_3.png")
+        self.assertFalse(self.app.asking_number)
+        self.assertTrue(self.app.position_label.winfo_ismapped())
+        self.assertTrue(self.app.position_label.cget("text").startswith("3 / 3"))
+        # Typing digits in the box moves nothing, though 1 and 2 move photos elsewhere.
+        self.assertEqual(sorted(p.name for p in self.keep.iterdir()), [])
+        self.assertEqual(sorted(p.name for p in self.rejects.iterdir()), [])
+
+    def test_keys_the_window_catches_go_into_the_box(self):
+        self.press("g")
+        self.root.focus_force()  # should the window, not the box, have the keys
+        for key in ("<KeyPress-m>", "<KeyPress-1>", "<KeyPress-2>", "<BackSpace>", "<KeyPress-0>"):
+            self.root.event_generate(key)
+        self.root.update()
+        self.assertTrue(self.app.asking_number)
+        self.assertEqual(self.app.number_entry.get(), "10")
+        self.assertEqual(list(self.keep.iterdir()), [])
+        self.assertEqual(list(self.rejects.iterdir()), [])
+        self.assertEqual(self.app.gallery.current.name, "IMG_1.jpg")
+        self.root.event_generate("<Escape>")
+        self.settle()
+        self.assertFalse(self.app.asking_number)
+        self.press("Right")
+        self.assertEqual(self.app.gallery.current.name, "IMG_2.jpg")
+
+    def test_clicking_the_photo_closes_the_box(self):
+        self.press("g")
+        self.app.canvas.event_generate("<ButtonPress-1>", x=200, y=200)
+        self.app.canvas.event_generate("<ButtonRelease-1>", x=200, y=200)
+        self.settle()
+        self.assertFalse(self.app.asking_number)
+        self.assertEqual(self.app.gallery.current.name, "IMG_1.jpg")
+
+    def test_a_number_out_of_range_stays_put(self):
+        self.app.step(1)
+        self.go_to("9")
+        self.assertTrue(self.app.asking_number)
+        self.assertEqual(self.app.gallery.current.name, "IMG_2.jpg")
+        self.assertIn("from 1 to 3", self.app.status.cget("text"))
+        self.app.number_entry.event_generate("<Escape>")
+        self.settle()
+        self.assertFalse(self.app.asking_number)
+        self.assertEqual(self.app.gallery.current.name, "IMG_2.jpg")
+        # The window's own keys work again.
+        self.press("Right")
+        self.assertEqual(self.app.gallery.current.name, "IMG_3.png")
+
+    def test_clicking_the_position_asks_for_a_number(self):
+        self.app.position_label.event_generate("<Button-1>")
+        self.settle()
+        self.assertTrue(self.app.asking_number)
+        self.go_to("2")
+        self.assertEqual(self.app.gallery.current.name, "IMG_2.jpg")
+
     def test_o_sorts_oldest_first(self):
         dates = {"IMG_1.jpg": 10.0, "IMG_2.jpg": 30.0, "IMG_3.png": 20.0}
         with mock.patch.object(library, "added_time", side_effect=lambda path: dates.get(path.name, 0.0)):

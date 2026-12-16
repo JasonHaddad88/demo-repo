@@ -41,6 +41,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
@@ -63,6 +66,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -70,7 +76,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,6 +91,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.vortex.view.core.Folder
 import com.vortex.view.core.Formats
 import com.vortex.view.core.Names
+import com.vortex.view.core.parseNumber
 import com.vortex.view.media.Decoded
 import com.vortex.view.media.VideoPlayback
 import com.vortex.view.ui.ButtonKind
@@ -176,6 +188,18 @@ fun VortexViewApp(vm: MainViewModel) {
             onDismiss = { converting = false },
         )
     }
+    var goingTo by remember { mutableStateOf(false) }
+    if (goingTo && state.current != null) {
+        GoToNumber(
+            current = state.index + 1,
+            total = state.photos.size,
+            onGo = { position ->
+                goingTo = false
+                vm.goTo(position)
+            },
+            onDismiss = { goingTo = false },
+        )
+    }
 
     var chrome by remember { mutableStateOf(true) }
     var shown by remember { mutableStateOf<Decoded?>(null) }
@@ -244,6 +268,7 @@ fun VortexViewApp(vm: MainViewModel) {
                     onReload = vm::reload,
                     onTheme = { picking = true },
                     onConvert = { converting = true },
+                    onGoTo = { goingTo = true },
                 )
             }
         }
@@ -422,6 +447,7 @@ private fun TopBar(
     onReload: () -> Unit,
     onTheme: () -> Unit,
     onConvert: () -> Unit,
+    onGoTo: () -> Unit,
 ) {
     val v = LocalVortex.current
     val current = state.current
@@ -448,11 +474,15 @@ private fun TopBar(
                     if (current != null) {
                         // Mono, zero-padded, as Tawla prints its numbers.
                         val width = state.photos.size.toString().length
+                        // Tap the number to go to another.
                         Text(
                             "%0${width}d / %d".format(state.index + 1, state.photos.size),
                             color = v.accent2,
                             fontFamily = MonoFont,
                             fontSize = 12.sp,
+                            modifier = Modifier
+                                .testTag("position")
+                                .clickable(role = Role.Button, onClickLabel = "Go to a number", onClick = onGoTo),
                         )
                         if (state.shuffled) {
                             Spacer(Modifier.width(6.dp))
@@ -500,6 +530,9 @@ private fun TopBar(
                 VortexMenu(expanded = menu, onDismiss = { menu = false }) {
                     MenuItem("Open another folder…") { menu = false; onOpen() }
                     MenuItem("Read the folder again") { menu = false; onReload() }
+                    if (current != null && state.photos.size > 1) {
+                        MenuItem("Go to number…") { menu = false; onGoTo() }
+                    }
                     if (!state.newest) {
                         MenuItem("Newest first (date added)") { menu = false; onNewest() }
                     }
@@ -793,6 +826,62 @@ private fun ConvertPicker(name: String, onPick: (String) -> Unit, onDismiss: () 
             }
             Spacer(Modifier.height(10.dp))
             VortexButton("Cancel", onClick = onDismiss, modifier = Modifier.align(Alignment.End))
+        }
+    }
+}
+
+/**
+ * Asks for the number to go to, as on screen, from 1 to [total]: the number
+ * keyboard comes up with the current one selected, so typing replaces it.
+ * [onGo] gets the place, counted from 0.
+ */
+@Composable
+private fun GoToNumber(current: Int, total: Int, onGo: (Int) -> Unit, onDismiss: () -> Unit) {
+    val v = LocalVortex.current
+    val start = current.toString()
+    var field by remember { mutableStateOf(TextFieldValue(start, TextRange(0, start.length))) }
+    val position = parseNumber(field.text, total)
+    val wrong = position == null && field.text.isNotEmpty()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val go = { if (position != null) onGo(position) }
+    Dialog(onDismissRequest = onDismiss) {
+        VortexCard(
+            Modifier.fillMaxWidth().background(v.bg.copy(alpha = 0.92f), RoundedCornerShape(12.dp)),
+            padding = PaddingValues(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 12.dp),
+        ) {
+            SectionHead("Go to", Modifier.padding(bottom = 8.dp))
+            Text(
+                if (wrong) "That one isn't there: pick from 1 to $total" else "A number from 1 to $total",
+                color = if (wrong) v.danger else v.subtle,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(end = 8.dp, bottom = 12.dp),
+            )
+            BasicTextField(
+                value = field,
+                onValueChange = { typed ->
+                    val digits = typed.text.filter { it in '0'..'9' }.take(9)
+                    field = if (digits == typed.text) typed else TextFieldValue(digits, TextRange(digits.length))
+                },
+                singleLine = true,
+                textStyle = TextStyle(color = v.text, fontFamily = MonoFont, fontSize = 22.sp),
+                cursorBrush = SolidColor(v.accent2),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { go() }),
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .fillMaxWidth()
+                    .focusRequester(focus)
+                    .testTag("go-to-number")
+                    .border(1.dp, if (wrong) v.danger else v.accent2, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.align(Alignment.End)) {
+                VortexButton("Cancel", onClick = onDismiss)
+                Spacer(Modifier.width(8.dp))
+                VortexButton("Go", onClick = go, kind = ButtonKind.PRIMARY, enabled = position != null)
+            }
         }
     }
 }

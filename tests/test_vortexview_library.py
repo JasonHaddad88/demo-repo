@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from vortexview import library
-from vortexview.library import Gallery, MoveError, Settings
+from vortexview.library import Gallery, MoveError, Settings, parse_number
 
 
 def touch(path: Path, content: bytes = b"x") -> Path:
@@ -109,6 +109,15 @@ class NavigationTests(LibraryTestCase):
         gallery.open(empty)
         self.assertIsNone(gallery.current)
         self.assertFalse(gallery.go(1))
+
+    def test_a_number_typed_by_hand(self):
+        self.assertEqual(parse_number("7", 120), 6)
+        self.assertEqual(parse_number(" 007 ", 120), 6)
+        self.assertEqual(parse_number("7 / 120", 120), 6)
+        self.assertEqual(parse_number("1", 1), 0)
+        self.assertEqual(parse_number("120", 120), 119)
+        for wrong in ("", "0", "121", "-3", "3.5", "seven", "٣", "1e2"):
+            self.assertIsNone(parse_number(wrong, 120), wrong)
 
     def test_reload_keeps_the_current_photo(self):
         self.gallery.go_to(2)  # IMG_2.jpg

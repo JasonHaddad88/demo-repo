@@ -437,3 +437,17 @@ class NewestFirstTest {
         assertEquals(listOf("IMG_2.jpg", "IMG_3.jpg", "IMG_1.jpg"), gallery.names())
     }
 }
+
+class NumberTest {
+    @Test
+    fun `a number typed by hand`() {
+        assertEquals(6, parseNumber("7", 120))
+        assertEquals(6, parseNumber(" 007 ", 120))
+        assertEquals(6, parseNumber("7 / 120", 120))
+        assertEquals(0, parseNumber("1", 1))
+        assertEquals(119, parseNumber("120", 120))
+        for (wrong in listOf("", "0", "121", "-3", "3.5", "seven", "٣", "99999999999")) {
+            assertNull(parseNumber(wrong, 120), wrong)
+        }
+    }
+}

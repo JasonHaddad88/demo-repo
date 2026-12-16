@@ -24,7 +24,7 @@ from PIL import Image, ImageOps, ImageTk
 from . import __version__, convert, theme, video
 from .library import (
     MAX_TARGETS, ORDER_ADDED, ORDER_NAME, ORDER_OLDEST, ORDER_SHUFFLE, Conversion, Gallery, MoveError, Settings,
-    heif_supported, is_video, same_folder,
+    heif_supported, is_video, parse_number, same_folder,
 )
 from .viewport import Viewport
 
@@ -309,6 +309,21 @@ class App:
         self.name_label.pack(side=tk.TOP, fill=tk.X)
         self.position_label = tk.Label(info, text="", background=p.glass, foreground=p.accent2, font=(MONO_FONT, 9), anchor="w")
         self.position_label.pack(side=tk.TOP, fill=tk.X)
+        # Click the position (or press G) to type the number to go to.
+        self.position_label.configure(cursor="hand2")
+        self.position_label.bind("<Button-1>", lambda _e: self.ask_number())
+        self.number_entry = tk.Entry(
+            info, width=10, relief=tk.FLAT, font=(MONO_FONT, 9),
+            background=p.surface2, foreground=p.text, insertbackground=p.text,
+            selectbackground=p.accent2_wash, selectforeground=p.text,
+            highlightthickness=1, highlightcolor=p.accent2, highlightbackground=p.border,
+        )
+        # What's typed here is for the box alone: none of the window's keys (1 moves a photo).
+        self.number_entry.bindtags((str(self.number_entry), "Entry", "all"))
+        self.number_entry.bind("<Return>", lambda _e: self._enter_number())
+        self.number_entry.bind("<KP_Enter>", lambda _e: self._enter_number())
+        self.number_entry.bind("<Escape>", lambda _e: self._close_number(cancelled=True))
+        self.asking_number = False
 
         self.status = tk.Label(
             self.root, text="", anchor="w", padx=16, pady=6,
@@ -558,12 +573,21 @@ class App:
             menu.grab_release()
 
     def _bind_keys(self) -> None:
-        bind = self.root.bind
+        def bind(sequence: str, handler) -> None:
+            # While the number box is open, the window's own keys are off: a digit must never move a
+            # photo. Should the window have the keys all the same, what's typed goes into the box.
+            self.root.bind(sequence, lambda event: self._key_for_box(event) if self.asking_number else handler(event))
+
+        bind("<Key>", lambda _e: None)
         bind("<Left>", lambda _e: self.step(-1))
         bind("<Right>", lambda _e: self.step(1))
         bind("<Prior>", lambda _e: self.step(-10))
         bind("<Next>", lambda _e: self.step(10))
         bind("<Home>", lambda _e: self.jump(0))
+        bind("<KeyPress-g>", lambda _e: self.ask_number())
+        bind("<KeyPress-G>", lambda _e: self.ask_number())
+        bind("<Control-g>", lambda _e: self.ask_number())
+        bind("<Control-G>", lambda _e: self.ask_number())
         bind("<End>", lambda _e: self.jump(len(self.gallery.images) - 1))
         bind("<space>", lambda _e: self._space())
         bind("<BackSpace>", lambda _e: self.step(-1))
@@ -761,12 +785,70 @@ class App:
             self.gallery.go_to(position)
             self.show()
 
+    def ask_number(self) -> None:
+        """Puts a box where the position is, to type the number to go to."""
+        total = len(self.gallery.images)
+        if not total:
+            self.say("Open a folder of photos first (Ctrl+O)", error=True)
+            return
+        entry = self.number_entry
+        if not self.asking_number:
+            self.asking_number = True
+            self.position_label.pack_forget()
+            entry.pack(side=tk.TOP, anchor="w")
+        entry.delete(0, tk.END)
+        entry.insert(0, str(self.gallery.index + 1))
+        entry.select_range(0, tk.END)
+        entry.icursor(tk.END)
+        entry.focus_set()
+        self.say(f"Go to which number, from 1 to {total}? Enter to go, Esc to stay")
+
+    def _enter_number(self) -> str:
+        total = len(self.gallery.images)
+        position = parse_number(self.number_entry.get(), total)
+        if position is None:
+            self.say(f"Type a number from 1 to {total}", error=True)
+            self.number_entry.select_range(0, tk.END)
+            return "break"
+        self._close_number()
+        self.say("")
+        self.jump(position)
+        return "break"
+
+    def _key_for_box(self, event: tk.Event) -> str:
+        entry = self.number_entry
+        entry.focus_set()
+        keysym = getattr(event, "keysym", "")
+        if keysym in ("Return", "KP_Enter"):
+            return self._enter_number()
+        if keysym == "Escape":
+            return self._close_number(cancelled=True)
+        if keysym == "BackSpace" or (isinstance(event.char, str) and event.char.isdigit()):
+            if entry.selection_present():
+                entry.delete(tk.SEL_FIRST, tk.SEL_LAST)
+            elif keysym == "BackSpace":
+                entry.delete(max(0, entry.index(tk.INSERT) - 1))
+            if keysym != "BackSpace":
+                entry.insert(tk.INSERT, event.char)
+        return "break"
+
+    def _close_number(self, cancelled: bool = False) -> str:
+        if self.asking_number:
+            self.asking_number = False
+            self.number_entry.pack_forget()
+            self.position_label.pack(side=tk.TOP, fill=tk.X)
+            self.root.focus_set()
+            if cancelled:
+                self.say("")
+        return "break"
+
     def show(self) -> None:
         current = self.gallery.current
         total = len(self.gallery.images)
         if self.player is not None and self.player.path != current:
             self._stop_video()
         if current is None:
+            self._close_number()
             self._forget_zoom()
             self.shown_path = None
             self.picture = None
@@ -921,6 +1003,7 @@ class App:
         return (x, y) if inside else None
 
     def _drag_start(self, event: tk.Event) -> None:
+        self._close_number(cancelled=True)
         self.drag_from = (event.x, event.y)
         if self.player is not None:
             self._video_press(event.x, event.y)
